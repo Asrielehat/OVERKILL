@@ -4,7 +4,7 @@ import { createEnemy, Enemy, resetEnemy } from './Enemy';
 
 export type RandomFn = () => number;
 
-const TYPES: EnemyType[] = ['NORMAL', 'RUSHER', 'ARMORED', 'BOMBER'];
+const TYPES: EnemyType[] = ['NORMAL', 'RUSHER', 'ARMORED', 'BOMBER', 'DASHER', 'WEAVER', 'BRUTE'];
 
 /**
  * Spawns, stores and recycles enemies.
@@ -101,9 +101,60 @@ export class EnemyManager {
         return spawned;
     }
 
-    /** Moves every alive enemy straight toward the core. */
+    /**
+     * Pace patterns (speed multipliers and phase lengths, seconds).
+     * surge: slow phase then fast phase, repeating. creep: long crawl then a short fast dash.
+     */
+    static readonly SURGE_SLOW = 0.6;
+    static readonly SURGE_FAST = 1.75;
+    static readonly SURGE_SLOW_TIME = 1.0;
+    static readonly SURGE_FAST_TIME = 0.55;
+    static readonly CREEP_SLOW = 0.45;
+    static readonly CREEP_FAST = 3.1;
+    static readonly CREEP_SLOW_TIME = 1.5;
+    static readonly CREEP_FAST_TIME = 0.5;
+    /** WEAVER sideways speed as a multiple of its approach speed. */
+    static readonly WEAVE_SIDE = 1.1;
+
+    /** Gives a freshly spawned enemy a pace pattern and a random phase offset. */
+    assignPace(enemy: Enemy, pace: number): void {
+        if (enemy.type === 'DASHER') {
+            pace = 2;
+        }
+        enemy.pace = pace;
+        enemy.paceFast = false;
+        const slowTime = pace === 1 ? EnemyManager.SURGE_SLOW_TIME : EnemyManager.CREEP_SLOW_TIME;
+        enemy.paceTimer = pace === 0 ? 0 : slowTime * (0.4 + 0.6 * this.random());
+        enemy.weavePhase = this.random() * Math.PI * 2;
+    }
+
+    private paceFactor(enemy: Enemy, dt: number): number {
+        if (enemy.pace === 0) {
+            return 1;
+        }
+        enemy.paceTimer -= dt;
+        if (enemy.paceTimer <= 0) {
+            enemy.paceFast = !enemy.paceFast;
+            if (enemy.pace === 1) {
+                enemy.paceTimer += enemy.paceFast ? EnemyManager.SURGE_FAST_TIME : EnemyManager.SURGE_SLOW_TIME;
+            } else {
+                enemy.paceTimer += enemy.paceFast ? EnemyManager.CREEP_FAST_TIME : EnemyManager.CREEP_SLOW_TIME;
+            }
+            if (enemy.paceTimer <= 0) {
+                enemy.paceTimer = 0.1;
+            }
+        }
+        if (enemy.pace === 1) {
+            return enemy.paceFast ? EnemyManager.SURGE_FAST : EnemyManager.SURGE_SLOW;
+        }
+        return enemy.paceFast ? EnemyManager.CREEP_FAST : EnemyManager.CREEP_SLOW;
+    }
+
+    /** Moves every alive enemy toward the core, applying pace patterns and weaving. */
     /** Optional extra speed multiplier from items. */
     speedFactor: ((enemy: Enemy, distToCore: number) => number) | null = null;
+    /** WEAVER stops weaving inside this distance from the core, so it still reaches it. */
+    weaveStopDistance = 90;
 
     move(dt: number, coreX: number, coreY: number, speedMultiplier = 1): void {
         for (const enemy of this.enemies) {
@@ -127,9 +178,18 @@ export class EnemyManager {
             if (this.speedFactor) {
                 factor *= this.speedFactor(enemy, dist);
             }
+            if (factor > 0) {
+                factor *= this.paceFactor(enemy, dt);
+            }
             const step = Math.min(dist, enemy.speed * factor * dt);
             enemy.x += (dx / dist) * step;
             enemy.y += (dy / dist) * step;
+            if (enemy.type === 'WEAVER' && factor > 0 && dist > this.weaveStopDistance) {
+                enemy.weavePhase += dt * 3.4;
+                const side = Math.sin(enemy.weavePhase) * enemy.speed * factor * EnemyManager.WEAVE_SIDE * dt;
+                enemy.x += (-dy / dist) * side;
+                enemy.y += (dx / dist) * side;
+            }
             if (enemy.hitFlash > 0) {
                 enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
             }

@@ -41,6 +41,9 @@ const ENEMY_COLORS: Record<EnemyType, string> = {
     ARMORED: C.armored,
     BOMBER: C.bomber,
     RUSHER: C.danger,
+    DASHER: '#7CFF6B',
+    WEAVER: '#4FD1FF',
+    BRUTE: '#FF8A3D',
 };
 
 let scale = 1;
@@ -123,8 +126,66 @@ function drawStageHud(): void {
     }
 }
 
-function drawEnemy(type: EnemyType, x: number, y: number, radius: number, hp: number, maxHp: number, flash: boolean): void {
+function drawEnemy(type: EnemyType, x: number, y: number, radius: number, hp: number, maxHp: number, flash: boolean, pace = 0, paceFast = false): void {
     const color = ENEMY_COLORS[type];
+    // Pace markers: a thin outer ring while surging, small side ticks while creeping before a burst.
+    if (pace !== 0) {
+        if (paceFast) {
+            circle(x, y, radius + 7);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = flash ? '#FFFFFF' : rgba('#FFFFFF', 0.75);
+            ctx.stroke();
+        } else if (pace === 2) {
+            for (const sgn of [-1, 1]) {
+                circle(x + sgn * (radius + 6), y, 2.5);
+                ctx.fillStyle = rgba(color, 0.8);
+                ctx.fill();
+            }
+        }
+    }
+    if (type === 'DASHER') {
+        const toward = Math.atan2(y, -x);
+        polygon(x, y, radius * 1.2, 4, toward + Math.PI / 4);
+        ctx.fillStyle = flash ? '#FFFFFF' : rgba(color, 0.4);
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = flash ? '#FFFFFF' : color;
+        ctx.stroke();
+        polygon(x, y, radius * 0.45, 4, toward + Math.PI / 4);
+        ctx.fillStyle = flash ? '#FFFFFF' : color;
+        ctx.fill();
+        return;
+    }
+    if (type === 'WEAVER') {
+        polygon(x, y, radius, 3, -Math.PI / 2);
+        ctx.fillStyle = flash ? '#FFFFFF' : rgba(color, 0.4);
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = flash ? '#FFFFFF' : color;
+        ctx.stroke();
+        polygon(x, y, radius, 3, Math.PI / 2);
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        return;
+    }
+    if (type === 'BRUTE') {
+        polygon(x, y, radius, 8, Math.PI / 8);
+        ctx.fillStyle = flash ? '#FFFFFF' : rgba(color, 0.45);
+        ctx.fill();
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = flash ? '#FFFFFF' : color;
+        ctx.stroke();
+        polygon(x, y, radius * 0.55, 8, Math.PI / 8);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = flash ? '#FFFFFF' : rgba(C.text, 0.7);
+        ctx.stroke();
+        for (let i = 0; i < Math.min(hp, 4); i++) {
+            circle(x + (i - 1.5) * 9, y, 2.8);
+            ctx.fillStyle = flash ? '#FFFFFF' : C.text;
+            ctx.fill();
+        }
+        return;
+    }
     if (type === 'ARMORED') {
         polygon(x, y, radius, 6, Math.PI / 6);
         ctx.fillStyle = flash ? '#FFFFFF' : rgba(C.armored, 0.35);
@@ -629,7 +690,7 @@ function draw(): void {
         }
         for (const e of sim.enemies) {
             if (!e.alive) continue;
-            drawEnemy(e.type, e.x, -e.y, e.radius, e.hp, e.maxHp, e.hitFlash > 0);
+            drawEnemy(e.type, e.x, -e.y, e.radius, e.hp, e.maxHp, e.hitFlash > 0, e.pace, e.paceFast);
         }
         drawReleaseFx();
         for (const wave of sim.shockwaves) {

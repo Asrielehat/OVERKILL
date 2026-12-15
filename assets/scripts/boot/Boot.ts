@@ -49,6 +49,9 @@ const ENEMY_COLORS: Record<EnemyType, Color> = {
     ARMORED: hex(C.armored),
     BOMBER: hex(C.bomber),
     RUSHER: DANGER,
+    DASHER: hex('#7CFF6B'),
+    WEAVER: hex('#4FD1FF'),
+    BRUTE: hex('#FF8A3D'),
 };
 
 /**
@@ -430,7 +433,7 @@ export class Boot extends Component {
 
         for (const enemy of sim.enemies) {
             if (enemy.alive) {
-                this.drawEnemy(g, enemy.type, enemy.x, enemy.y, enemy.radius, enemy.hp, enemy.maxHp, enemy.hitFlash > 0);
+                this.drawEnemy(g, enemy.type, enemy.x, enemy.y, enemy.radius, enemy.hp, enemy.maxHp, enemy.hitFlash > 0, enemy.pace, enemy.paceFast);
             }
         }
 
@@ -469,8 +472,71 @@ export class Boot extends Component {
         hp: number,
         maxHp: number,
         flashing: boolean,
+        pace = 0,
+        paceFast = false,
     ): void {
         const color = ENEMY_COLORS[type];
+        // Pace markers: a thin outer ring while surging, small side dots while creeping before a burst.
+        if (pace !== 0) {
+            if (paceFast) {
+                g.lineWidth = 2;
+                g.strokeColor = flashing ? WHITE : hex('#FFFFFF', 190);
+                g.circle(x, y, radius + 7);
+                g.stroke();
+            } else if (pace === 2) {
+                g.fillColor = flashing ? WHITE : hex(color === undefined ? '#FFFFFF' : '#FFFFFF', 200);
+                g.circle(x - radius - 6, y, 2.5);
+                g.fill();
+                g.circle(x + radius + 6, y, 2.5);
+                g.fill();
+            }
+        }
+        if (type === 'DASHER') {
+            const toward = Math.atan2(-y, -x);
+            g.fillColor = flashing ? WHITE : hex('#7CFF6B', 100);
+            this.polygon(g, x, y, radius * 1.2, 4, toward + Math.PI / 4);
+            g.fill();
+            g.lineWidth = 3;
+            g.strokeColor = flashing ? WHITE : color;
+            this.polygon(g, x, y, radius * 1.2, 4, toward + Math.PI / 4);
+            g.stroke();
+            g.fillColor = flashing ? WHITE : color;
+            this.polygon(g, x, y, radius * 0.45, 4, toward + Math.PI / 4);
+            g.fill();
+            return;
+        }
+        if (type === 'WEAVER') {
+            g.fillColor = flashing ? WHITE : hex('#4FD1FF', 100);
+            this.polygon(g, x, y, radius, 3, Math.PI / 2);
+            g.fill();
+            g.lineWidth = 3;
+            g.strokeColor = flashing ? WHITE : color;
+            this.polygon(g, x, y, radius, 3, Math.PI / 2);
+            g.stroke();
+            g.lineWidth = 2;
+            this.polygon(g, x, y, radius, 3, -Math.PI / 2);
+            g.stroke();
+            return;
+        }
+        if (type === 'BRUTE') {
+            g.fillColor = flashing ? WHITE : hex('#FF8A3D', 115);
+            this.polygon(g, x, y, radius, 8, Math.PI / 8);
+            g.fill();
+            g.lineWidth = 5;
+            g.strokeColor = flashing ? WHITE : color;
+            this.polygon(g, x, y, radius, 8, Math.PI / 8);
+            g.stroke();
+            g.lineWidth = 2;
+            g.strokeColor = flashing ? WHITE : hex(C.text, 180);
+            this.polygon(g, x, y, radius * 0.55, 8, Math.PI / 8);
+            g.stroke();
+            g.fillColor = flashing ? WHITE : hex(C.text);
+            for (let i = 0; i < Math.min(hp, 4); i++) {
+                g.circle(x + (i - 1.5) * 9, y, 2.8);
+                g.fill();
+            }
+            return;
+        }
         if (type === 'ARMORED') {
             this.polygon(g, x, y, radius, 6, Math.PI / 6);
             g.fillColor = flashing ? WHITE : hex(C.armored, 90);

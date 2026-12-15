@@ -1,69 +1,85 @@
 /**
  * Endless wave structure.
  * Waves come one after another; there are no bosses and no floors.
- * Each later wave spawns enemies a bit more often and contains a few more enemies,
- * so the difficulty ramps gradually. Enemy speed also grows slowly per wave.
- * The roguelike item choice appears after every 3 cleared waves.
+ * Each later wave spawns enemies more often, contains more enemies, and enemies move faster,
+ * so late waves are clearly harder. The roguelike item choice appears after every 3 cleared waves.
  * The run is endless and ends only when the core is destroyed.
+ *
+ * Enemy types unlock across waves: NORMAL + RUSHER from wave 1, ARMORED from 3, DASHER from 5,
+ * BOMBER from 6, WEAVER from 8, BRUTE from 11.
  */
 
-export type WaveWeights = Record<'NORMAL' | 'RUSHER' | 'ARMORED' | 'BOMBER', number>;
+import { EnemyType } from '../core/GameConfig';
+
+export type WaveWeights = Record<EnemyType, number>;
 
 export const WAVES = {
     /** Seconds of break before each wave. */
-    breakTime: 1.4,
+    breakTime: 1.2,
     /** A 3-choice item pick after this many cleared waves. */
     choiceEvery: 3,
     /** Enemies in wave 1. */
-    baseCount: 5,
+    baseCount: 6,
     /** Extra enemies per later wave. */
-    countPerWave: 1,
+    countPerWave: 1.25,
     /** Cap on enemies in one wave. */
-    maxCount: 30,
+    maxCount: 40,
     /** Seconds between spawns inside wave 1. */
-    startInterval: 0.9,
+    startInterval: 0.8,
     /** Spawn interval shrinks by this factor for each later wave. */
-    intervalDecay: 0.94,
+    intervalDecay: 0.92,
     /** Fastest spawn interval inside a wave. */
-    minInterval: 0.3,
+    minInterval: 0.18,
     /** Enemy speed grows by this fraction per later wave. */
-    speedPerWave: 0.01,
+    speedPerWave: 0.02,
     /** Cap on the per-wave speed bonus. */
-    maxSpeedBonus: 0.3,
-    /** Armored enemies first appear in this wave. */
-    armoredFrom: 4,
-    /** Bomber enemies first appear in this wave. */
-    bomberFrom: 7,
+    maxSpeedBonus: 0.6,
+    armoredFrom: 3,
+    dasherFrom: 5,
+    bomberFrom: 6,
+    weaverFrom: 8,
+    bruteFrom: 11,
+    /** From this wave, some enemies vary their pace (surge / creep-then-burst). */
+    paceFrom: 2,
 } as const;
 
-/** Enemies in wave \`wave\` (1-based): 5, 6, 7, ... up to 30. */
+/** Enemies in wave \`wave\` (1-based): 6, 7, 8, ... up to 40. */
 export function waveCount(wave: number): number {
     const w = Math.max(1, Math.floor(wave));
-    return Math.min(WAVES.maxCount, WAVES.baseCount + (w - 1) * WAVES.countPerWave);
+    return Math.min(WAVES.maxCount, WAVES.baseCount + Math.floor((w - 1) * WAVES.countPerWave));
 }
 
-/** Seconds between spawns inside wave \`wave\` (1-based): 0.90, 0.85, 0.80, ... down to 0.30. */
+/** Seconds between spawns inside wave \`wave\` (1-based): 0.80, 0.74, 0.68, ... down to 0.18. */
 export function waveSpawnInterval(wave: number): number {
     const w = Math.max(1, Math.floor(wave));
     return Math.max(WAVES.minInterval, WAVES.startInterval * Math.pow(WAVES.intervalDecay, w - 1));
 }
 
-/** Enemy speed multiplier for wave \`wave\` (1-based): +1% per wave, capped at +30%. */
+/** Enemy speed multiplier for wave \`wave\` (1-based): +2% per wave, capped at +60%. */
 export function waveSpeedMultiplier(wave: number): number {
     const w = Math.max(1, Math.floor(wave));
     return 1 + Math.min(WAVES.maxSpeedBonus, WAVES.speedPerWave * (w - 1));
 }
 
-/**
- * Type weights for a wave. Waves 1-3: normal + rusher. Armored from wave 4,
- * bombers from wave 7. Shares move gradually toward the tougher types.
- */
+/** Chance that an enemy spawned in this wave gets a varying pace instead of a steady approach. */
+export function paceChance(wave: number): number {
+    const w = Math.max(1, Math.floor(wave));
+    if (w < WAVES.paceFrom) {
+        return 0;
+    }
+    return Math.min(0.6, 0.12 + 0.03 * (w - WAVES.paceFrom));
+}
+
+/** Type weights for a wave. Later waves mix more kinds. */
 export function waveWeights(wave: number): WaveWeights {
     const w = Math.max(1, Math.floor(wave));
     return {
-        NORMAL: Math.max(0.32, 0.85 - 0.04 * (w - 1)),
-        RUSHER: Math.min(0.26, 0.15 + 0.008 * (w - 1)),
-        ARMORED: w >= WAVES.armoredFrom ? Math.min(0.24, 0.06 + 0.015 * (w - WAVES.armoredFrom)) : 0,
-        BOMBER: w >= WAVES.bomberFrom ? Math.min(0.2, 0.05 + 0.012 * (w - WAVES.bomberFrom)) : 0,
+        NORMAL: Math.max(0.22, 0.85 - 0.04 * (w - 1)),
+        RUSHER: Math.min(0.24, 0.15 + 0.007 * (w - 1)),
+        ARMORED: w >= WAVES.armoredFrom ? Math.min(0.2, 0.06 + 0.012 * (w - WAVES.armoredFrom)) : 0,
+        DASHER: w >= WAVES.dasherFrom ? Math.min(0.16, 0.06 + 0.01 * (w - WAVES.dasherFrom)) : 0,
+        BOMBER: w >= WAVES.bomberFrom ? Math.min(0.18, 0.05 + 0.01 * (w - WAVES.bomberFrom)) : 0,
+        WEAVER: w >= WAVES.weaverFrom ? Math.min(0.16, 0.06 + 0.01 * (w - WAVES.weaverFrom)) : 0,
+        BRUTE: w >= WAVES.bruteFrom ? Math.min(0.12, 0.04 + 0.008 * (w - WAVES.bruteFrom)) : 0,
     };
 }

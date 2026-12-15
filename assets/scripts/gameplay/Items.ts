@@ -64,8 +64,8 @@ export const ITEMS: readonly ItemDef[] = [
     { id: 'overload_range', name: '过载范围', desc: '满蓄力释放时半径额外 +80', rarity: '稀有', maxStacks: 1 },
     { id: 'growth_shock', name: '成长冲击', desc: '本局每获得一个道具（含本道具），冲击波半径 +3%', rarity: '史诗', maxStacks: 1 },
     // Special
-    { id: 'martyr', name: '殉爆', desc: '敌人被击杀时有 25% 概率爆炸，对周围敌人造成 1 点伤害', rarity: '稀有', maxStacks: 2 },
-    { id: 'chain_kindling', name: '连锁火种', desc: '殉爆或爆炸杀死的敌人也有 25% 概率再次殉爆', rarity: '史诗', maxStacks: 1 },
+    { id: 'martyr', name: '殉爆', desc: '敌人被击杀时有 10% 概率小范围爆炸，对周围敌人造成 1 点伤害', rarity: '稀有', maxStacks: 2 },
+    { id: 'chain_kindling', name: '连锁火种', desc: '殉爆或爆炸杀死的敌人也有 10% 概率再次殉爆', rarity: '史诗', maxStacks: 1 },
     { id: 'frost_round', name: '寒霜弹', desc: '被冲击波命中但存活的敌人减速 40%，持续 1.5 秒', rarity: '普通', maxStacks: 1 },
     { id: 'shock_knockback', name: '震荡击退', desc: '被冲击波命中但存活的敌人被向外推开 60', rarity: '普通', maxStacks: 2 },
     { id: 'gravity_residue', name: '引力残留', desc: '冲击波结束后，范围内存活的敌人被向核心拉近 50', rarity: '稀有', maxStacks: 1 },

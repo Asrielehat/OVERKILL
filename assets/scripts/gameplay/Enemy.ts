@@ -26,6 +26,18 @@ export interface Enemy {
     /** Marked by 死亡标记: next damage +1. */
     marked: boolean;
     contactDamage: number;
+    /**
+     * Movement pace pattern.
+     * 0 steady approach; 1 surge: alternates slower and faster; 2 creep then burst: slow crawl, sudden dash.
+     * DASHER always uses 2.
+     */
+    pace: number;
+    /** Seconds left in the current pace phase. */
+    paceTimer: number;
+    /** True while a surge / burst phase is active (used for drawing). */
+    paceFast: boolean;
+    /** Sideways weave phase (WEAVER). */
+    weavePhase: number;
 }
 
 export function createEnemy(id: number, type: EnemyType, x: number, y: number, fromSplit = false): Enemy {
@@ -48,6 +60,10 @@ export function createEnemy(id: number, type: EnemyType, x: number, y: number, f
         burnTime: 0,
         marked: false,
         contactDamage: stats.contactDamage,
+        pace: type === 'DASHER' ? 2 : 0,
+        paceTimer: type === 'DASHER' ? 1.4 : 0,
+        paceFast: false,
+        weavePhase: 0,
     };
 }
 
@@ -71,5 +87,9 @@ export function resetEnemy(enemy: Enemy, id: number, type: EnemyType, x: number,
     enemy.burnTime = 0;
     enemy.marked = false;
     enemy.contactDamage = stats.contactDamage;
+    enemy.pace = type === 'DASHER' ? 2 : 0;
+    enemy.paceTimer = type === 'DASHER' ? 1.4 : 0;
+    enemy.paceFast = false;
+    enemy.weavePhase = 0;
     return enemy;
 }

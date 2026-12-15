@@ -12,7 +12,7 @@ import { DifficultySystem, DifficultySnapshot } from '../systems/DifficultySyste
 import { ScoreSystem } from '../systems/ScoreSystem';
 import { ItemDef, ItemId, RunItems } from './Items';
 import { SkinId } from '../systems/SkinSystem';
-import { WAVES, waveCount, waveSpawnInterval, waveSpeedMultiplier, waveWeights } from './Waves';
+import { WAVES, paceChance, waveCount, waveSpawnInterval, waveSpeedMultiplier, waveWeights } from './Waves';
 
 export type DamageSource = 'shockwave' | 'explosion' | 'effect';
 
@@ -517,11 +517,25 @@ export class GameSimulation {
         while (this.waveSpawnTimer <= 0 && this.waveToSpawn > 0 && guard < 4) {
             guard++;
             this.waveSpawnTimer += interval;
-            this.enemyManager.spawnAtEdge(this.halfWidth, this.halfHeight, waveWeights(this.wave));
+            const spawned = this.enemyManager.spawnAtEdge(this.halfWidth, this.halfHeight, waveWeights(this.wave));
+            this.assignWavePace(spawned);
             this.waveToSpawn--;
         }
         if (this.waveSpawnTimer <= 0) {
             this.waveSpawnTimer = interval;
+        }
+    }
+
+    /** Mixed paces inside a wave: some enemies surge, some creep and then burst. */
+    private assignWavePace(enemy: Enemy): void {
+        if (enemy.type === 'DASHER') {
+            this.enemyManager.assignPace(enemy, 2);
+            return;
+        }
+        if (this.random() < paceChance(this.wave)) {
+            this.enemyManager.assignPace(enemy, this.random() < 0.5 ? 1 : 2);
+        } else {
+            this.enemyManager.assignPace(enemy, 0);
         }
     }
 
@@ -1125,13 +1139,13 @@ export class GameSimulation {
                 }
             }
         }
-        const martyrChance = Math.min(0.75, 0.25 * it.count('martyr'));
+        const martyrChance = Math.min(0.2, 0.1 * it.count('martyr'));
         if (martyrChance > 0 && (source !== 'explosion' || it.has('chain_kindling')) && this.random() < martyrChance) {
             this.chain.push({
                 kind: 'explosion',
                 x: enemy.x,
                 y: enemy.y,
-                radius: 90 + 40 * this.items.count('blast_radius'),
+                radius: 60 + 40 * this.items.count('blast_radius'),
                 damage: 1 + this.items.count('blast_core'),
             });
         }
@@ -1352,6 +1366,9 @@ function colorFor(type: EnemyType): string {
     switch (type) {
         case 'ARMORED': return GameConfig.colors.armored;
         case 'BOMBER': return GameConfig.colors.bomber;
+        case 'DASHER': return '#7CFF6B';
+        case 'WEAVER': return '#4FD1FF';
+        case 'BRUTE': return '#FF8A3D';
         default: return GameConfig.colors.danger;
     }
 }

@@ -7,7 +7,7 @@
  * release-to-fire control requested by the user. Other numbers are debug values.
  */
 
-export type EnemyType = 'NORMAL' | 'ARMORED' | 'BOMBER' | 'RUSHER';
+export type EnemyType = 'NORMAL' | 'ARMORED' | 'BOMBER' | 'RUSHER' | 'DASHER' | 'WEAVER' | 'BRUTE';
 
 export interface EnemyStats {
     /** Hit points. One point of damage removes one. */
@@ -91,6 +91,12 @@ export const GameConfig = {
         ARMORED: { hp: 2, speed: 55, radius: 30, contactDamage: 1, score: 30 },
         BOMBER: { hp: 1, speed: 70, radius: 24, contactDamage: 1, score: 20 },
         RUSHER: { hp: 1, speed: 190, radius: 14, contactDamage: 1, score: 15 },
+        /** 突进者: creeps slowly, then suddenly dashes toward the core. */
+        DASHER: { hp: 1, speed: 62, radius: 19, contactDamage: 1, score: 22 },
+        /** 游荡者: weaves sideways while approaching. */
+        WEAVER: { hp: 2, speed: 92, radius: 20, contactDamage: 1, score: 28 },
+        /** 重装巨兽: slow, tough, deals 2 contact damage. */
+        BRUTE: { hp: 4, speed: 40, radius: 38, contactDamage: 2, score: 60 },
     } as Record<EnemyType, EnemyStats>,
 
     spawn: {
@@ -109,12 +115,12 @@ export const GameConfig = {
      */
     difficulty: {
         phases: [
-            { from: 0, name: '', interval: 1.3, maxAlive: 8, weights: { NORMAL: 0.85, RUSHER: 0.15, ARMORED: 0, BOMBER: 0 } },
-            { from: 15, name: '', interval: 1.05, maxAlive: 12, weights: { NORMAL: 0.75, RUSHER: 0.25, ARMORED: 0, BOMBER: 0 } },
-            { from: 30, name: '装甲来袭', interval: 0.95, maxAlive: 15, weights: { NORMAL: 0.6, RUSHER: 0.2, ARMORED: 0.2, BOMBER: 0 } },
-            { from: 45, name: '爆炸敌人出现', interval: 0.85, maxAlive: 18, weights: { NORMAL: 0.5, RUSHER: 0.2, ARMORED: 0.15, BOMBER: 0.15 } },
-            { from: 60, name: '混合进攻', interval: 0.75, maxAlive: 22, weights: { NORMAL: 0.4, RUSHER: 0.22, ARMORED: 0.2, BOMBER: 0.18 } },
-            { from: 90, name: 'OVERLOAD', interval: 0.65, maxAlive: 26, weights: { NORMAL: 0.34, RUSHER: 0.24, ARMORED: 0.22, BOMBER: 0.2 } },
+            { from: 0, name: '', interval: 1.3, maxAlive: 8, weights: { NORMAL: 0.85, RUSHER: 0.15, ARMORED: 0, BOMBER: 0, DASHER: 0, WEAVER: 0, BRUTE: 0 } },
+            { from: 15, name: '', interval: 1.05, maxAlive: 12, weights: { NORMAL: 0.75, RUSHER: 0.25, ARMORED: 0, BOMBER: 0, DASHER: 0, WEAVER: 0, BRUTE: 0 } },
+            { from: 30, name: '装甲来袭', interval: 0.95, maxAlive: 15, weights: { NORMAL: 0.6, RUSHER: 0.2, ARMORED: 0.2, BOMBER: 0, DASHER: 0, WEAVER: 0, BRUTE: 0 } },
+            { from: 45, name: '爆炸敌人出现', interval: 0.85, maxAlive: 18, weights: { NORMAL: 0.5, RUSHER: 0.2, ARMORED: 0.15, BOMBER: 0.15, DASHER: 0, WEAVER: 0, BRUTE: 0 } },
+            { from: 60, name: '混合进攻', interval: 0.75, maxAlive: 22, weights: { NORMAL: 0.4, RUSHER: 0.22, ARMORED: 0.2, BOMBER: 0.18, DASHER: 0, WEAVER: 0, BRUTE: 0 } },
+            { from: 90, name: 'OVERLOAD', interval: 0.65, maxAlive: 26, weights: { NORMAL: 0.34, RUSHER: 0.24, ARMORED: 0.22, BOMBER: 0.2, DASHER: 0, WEAVER: 0, BRUTE: 0 } },
         ],
         /** Overload ramp: interval multiplier change per second after 90s. */
         overloadIntervalDecayPerSecond: 0.004,

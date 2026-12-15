@@ -53,6 +53,9 @@ const ENEMY_COLORS = {
     ARMORED: C.armored,
     BOMBER: C.bomber,
     RUSHER: C.danger,
+    DASHER: '#7CFF6B',
+    WEAVER: '#4FD1FF',
+    BRUTE: '#FF8A3D',
 };
 let scale = 1;
 let viewW = GameConfig.design.width;
@@ -129,8 +132,67 @@ function drawStageHud() {
         ctx.globalAlpha = 1;
     }
 }
-function drawEnemy(type, x, y, radius, hp, maxHp, flash) {
+function drawEnemy(type, x, y, radius, hp, maxHp, flash, pace = 0, paceFast = false) {
     const color = ENEMY_COLORS[type];
+    // Pace markers: a thin outer ring while surging, small side ticks while creeping before a burst.
+    if (pace !== 0) {
+        if (paceFast) {
+            circle(x, y, radius + 7);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = flash ? '#FFFFFF' : rgba('#FFFFFF', 0.75);
+            ctx.stroke();
+        }
+        else if (pace === 2) {
+            for (const sgn of [-1, 1]) {
+                circle(x + sgn * (radius + 6), y, 2.5);
+                ctx.fillStyle = rgba(color, 0.8);
+                ctx.fill();
+            }
+        }
+    }
+    if (type === 'DASHER') {
+        const toward = Math.atan2(y, -x);
+        polygon(x, y, radius * 1.2, 4, toward + Math.PI / 4);
+        ctx.fillStyle = flash ? '#FFFFFF' : rgba(color, 0.4);
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = flash ? '#FFFFFF' : color;
+        ctx.stroke();
+        polygon(x, y, radius * 0.45, 4, toward + Math.PI / 4);
+        ctx.fillStyle = flash ? '#FFFFFF' : color;
+        ctx.fill();
+        return;
+    }
+    if (type === 'WEAVER') {
+        polygon(x, y, radius, 3, -Math.PI / 2);
+        ctx.fillStyle = flash ? '#FFFFFF' : rgba(color, 0.4);
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = flash ? '#FFFFFF' : color;
+        ctx.stroke();
+        polygon(x, y, radius, 3, Math.PI / 2);
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        return;
+    }
+    if (type === 'BRUTE') {
+        polygon(x, y, radius, 8, Math.PI / 8);
+        ctx.fillStyle = flash ? '#FFFFFF' : rgba(color, 0.45);
+        ctx.fill();
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = flash ? '#FFFFFF' : color;
+        ctx.stroke();
+        polygon(x, y, radius * 0.55, 8, Math.PI / 8);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = flash ? '#FFFFFF' : rgba(C.text, 0.7);
+        ctx.stroke();
+        for (let i = 0; i < Math.min(hp, 4); i++) {
+            circle(x + (i - 1.5) * 9, y, 2.8);
+            ctx.fillStyle = flash ? '#FFFFFF' : C.text;
+            ctx.fill();
+        }
+        return;
+    }
     if (type === 'ARMORED') {
         polygon(x, y, radius, 6, Math.PI / 6);
         ctx.fillStyle = flash ? '#FFFFFF' : rgba(C.armored, 0.35);
@@ -627,7 +689,7 @@ function draw() {
         for (const e of sim.enemies) {
             if (!e.alive)
                 continue;
-            drawEnemy(e.type, e.x, -e.y, e.radius, e.hp, e.maxHp, e.hitFlash > 0);
+            drawEnemy(e.type, e.x, -e.y, e.radius, e.hp, e.maxHp, e.hitFlash > 0, e.pace, e.paceFast);
         }
         drawReleaseFx();
         for (const wave of sim.shockwaves) {
@@ -944,6 +1006,12 @@ const GameConfig = {
         ARMORED: { hp: 2, speed: 55, radius: 30, contactDamage: 1, score: 30 },
         BOMBER: { hp: 1, speed: 70, radius: 24, contactDamage: 1, score: 20 },
         RUSHER: { hp: 1, speed: 190, radius: 14, contactDamage: 1, score: 15 },
+        /** 突进者: creeps slowly, then suddenly dashes toward the core. */
+        DASHER: { hp: 1, speed: 62, radius: 19, contactDamage: 1, score: 22 },
+        /** 游荡者: weaves sideways while approaching. */
+        WEAVER: { hp: 2, speed: 92, radius: 20, contactDamage: 1, score: 28 },
+        /** 重装巨兽: slow, tough, deals 2 contact damage. */
+        BRUTE: { hp: 4, speed: 40, radius: 38, contactDamage: 2, score: 60 },
     },
     spawn: {
         /** Delay before the first enemy of a round. */
@@ -960,12 +1028,12 @@ const GameConfig = {
      */
     difficulty: {
         phases: [
-            { from: 0, name: '', interval: 1.3, maxAlive: 8, weights: { NORMAL: 0.85, RUSHER: 0.15, ARMORED: 0, BOMBER: 0 } },
-            { from: 15, name: '', interval: 1.05, maxAlive: 12, weights: { NORMAL: 0.75, RUSHER: 0.25, ARMORED: 0, BOMBER: 0 } },
-            { from: 30, name: '装甲来袭', interval: 0.95, maxAlive: 15, weights: { NORMAL: 0.6, RUSHER: 0.2, ARMORED: 0.2, BOMBER: 0 } },
-            { from: 45, name: '爆炸敌人出现', interval: 0.85, maxAlive: 18, weights: { NORMAL: 0.5, RUSHER: 0.2, ARMORED: 0.15, BOMBER: 0.15 } },
-            { from: 60, name: '混合进攻', interval: 0.75, maxAlive: 22, weights: { NORMAL: 0.4, RUSHER: 0.22, ARMORED: 0.2, BOMBER: 0.18 } },
-            { from: 90, name: 'OVERLOAD', interval: 0.65, maxAlive: 26, weights: { NORMAL: 0.34, RUSHER: 0.24, ARMORED: 0.22, BOMBER: 0.2 } },
+            { from: 0, name: '', interval: 1.3, maxAlive: 8, weights: { NORMAL: 0.85, RUSHER: 0.15, ARMORED: 0, BOMBER: 0, DASHER: 0, WEAVER: 0, BRUTE: 0 } },
+            { from: 15, name: '', interval: 1.05, maxAlive: 12, weights: { NORMAL: 0.75, RUSHER: 0.25, ARMORED: 0, BOMBER: 0, DASHER: 0, WEAVER: 0, BRUTE: 0 } },
+            { from: 30, name: '装甲来袭', interval: 0.95, maxAlive: 15, weights: { NORMAL: 0.6, RUSHER: 0.2, ARMORED: 0.2, BOMBER: 0, DASHER: 0, WEAVER: 0, BRUTE: 0 } },
+            { from: 45, name: '爆炸敌人出现', interval: 0.85, maxAlive: 18, weights: { NORMAL: 0.5, RUSHER: 0.2, ARMORED: 0.15, BOMBER: 0.15, DASHER: 0, WEAVER: 0, BRUTE: 0 } },
+            { from: 60, name: '混合进攻', interval: 0.75, maxAlive: 22, weights: { NORMAL: 0.4, RUSHER: 0.22, ARMORED: 0.2, BOMBER: 0.18, DASHER: 0, WEAVER: 0, BRUTE: 0 } },
+            { from: 90, name: 'OVERLOAD', interval: 0.65, maxAlive: 26, weights: { NORMAL: 0.34, RUSHER: 0.24, ARMORED: 0.22, BOMBER: 0.2, DASHER: 0, WEAVER: 0, BRUTE: 0 } },
         ],
         /** Overload ramp: interval multiplier change per second after 90s. */
         overloadIntervalDecayPerSecond: 0.004,
@@ -1132,7 +1200,7 @@ const { Shockwave } = __require("assets/scripts/gameplay/Shockwave.js");
 const { DifficultySystem } = __require("assets/scripts/systems/DifficultySystem.js");
 const { ScoreSystem } = __require("assets/scripts/systems/ScoreSystem.js");
 const { RunItems } = __require("assets/scripts/gameplay/Items.js");
-const { WAVES, waveCount, waveSpawnInterval, waveSpeedMultiplier, waveWeights } = __require("assets/scripts/gameplay/Waves.js");
+const { WAVES, paceChance, waveCount, waveSpawnInterval, waveSpeedMultiplier, waveWeights } = __require("assets/scripts/gameplay/Waves.js");
 /**
  * Engine-independent rules: core, enemies, hold-to-charge / release-to-fire
  * shockwave, explosions, splits, chain queue, HP, score, combo, difficulty,
@@ -1533,11 +1601,25 @@ class GameSimulation {
         while (this.waveSpawnTimer <= 0 && this.waveToSpawn > 0 && guard < 4) {
             guard++;
             this.waveSpawnTimer += interval;
-            this.enemyManager.spawnAtEdge(this.halfWidth, this.halfHeight, waveWeights(this.wave));
+            const spawned = this.enemyManager.spawnAtEdge(this.halfWidth, this.halfHeight, waveWeights(this.wave));
+            this.assignWavePace(spawned);
             this.waveToSpawn--;
         }
         if (this.waveSpawnTimer <= 0) {
             this.waveSpawnTimer = interval;
+        }
+    }
+    /** Mixed paces inside a wave: some enemies surge, some creep and then burst. */
+    assignWavePace(enemy) {
+        if (enemy.type === 'DASHER') {
+            this.enemyManager.assignPace(enemy, 2);
+            return;
+        }
+        if (this.random() < paceChance(this.wave)) {
+            this.enemyManager.assignPace(enemy, this.random() < 0.5 ? 1 : 2);
+        }
+        else {
+            this.enemyManager.assignPace(enemy, 0);
         }
     }
     /** A wave is cleared when all its enemies have spawned and none are alive. */
@@ -2121,13 +2203,13 @@ class GameSimulation {
                 }
             }
         }
-        const martyrChance = Math.min(0.75, 0.25 * it.count('martyr'));
+        const martyrChance = Math.min(0.2, 0.1 * it.count('martyr'));
         if (martyrChance > 0 && (source !== 'explosion' || it.has('chain_kindling')) && this.random() < martyrChance) {
             this.chain.push({
                 kind: 'explosion',
                 x: enemy.x,
                 y: enemy.y,
-                radius: 90 + 40 * this.items.count('blast_radius'),
+                radius: 60 + 40 * this.items.count('blast_radius'),
                 damage: 1 + this.items.count('blast_core'),
             });
         }
@@ -2339,6 +2421,9 @@ function colorFor(type) {
     switch (type) {
         case 'ARMORED': return GameConfig.colors.armored;
         case 'BOMBER': return GameConfig.colors.bomber;
+        case 'DASHER': return '#7CFF6B';
+        case 'WEAVER': return '#4FD1FF';
+        case 'BRUTE': return '#FF8A3D';
         default: return GameConfig.colors.danger;
     }
 }
@@ -2416,7 +2501,7 @@ __factories["assets/scripts/gameplay/EnemyManager.js"] = function (module, expor
 const { GameConfig } = __require("assets/scripts/core/GameConfig.js");
 const { DifficultySystem } = __require("assets/scripts/systems/DifficultySystem.js");
 const { createEnemy, resetEnemy } = __require("assets/scripts/gameplay/Enemy.js");
-const TYPES = ['NORMAL', 'RUSHER', 'ARMORED', 'BOMBER'];
+const TYPES = ['NORMAL', 'RUSHER', 'ARMORED', 'BOMBER', 'DASHER', 'WEAVER', 'BRUTE'];
 /**
  * Spawns, stores and recycles enemies.
  * Interval, alive cap and type mix come from DifficultySystem each frame.
@@ -2427,9 +2512,11 @@ class EnemyManager {
         this.pool = [];
         this.nextId = 1;
         this.spawnTimer = 0;
-        /** Moves every alive enemy straight toward the core. */
+        /** Moves every alive enemy toward the core, applying pace patterns and weaving. */
         /** Optional extra speed multiplier from items. */
         this.speedFactor = null;
+        /** WEAVER stops weaving inside this distance from the core, so it still reaches it. */
+        this.weaveStopDistance = 90;
         this.random = random;
     }
     setRandom(random) {
@@ -2502,6 +2589,39 @@ class EnemyManager {
         }
         return spawned;
     }
+    /** Gives a freshly spawned enemy a pace pattern and a random phase offset. */
+    assignPace(enemy, pace) {
+        if (enemy.type === 'DASHER') {
+            pace = 2;
+        }
+        enemy.pace = pace;
+        enemy.paceFast = false;
+        const slowTime = pace === 1 ? EnemyManager.SURGE_SLOW_TIME : EnemyManager.CREEP_SLOW_TIME;
+        enemy.paceTimer = pace === 0 ? 0 : slowTime * (0.4 + 0.6 * this.random());
+        enemy.weavePhase = this.random() * Math.PI * 2;
+    }
+    paceFactor(enemy, dt) {
+        if (enemy.pace === 0) {
+            return 1;
+        }
+        enemy.paceTimer -= dt;
+        if (enemy.paceTimer <= 0) {
+            enemy.paceFast = !enemy.paceFast;
+            if (enemy.pace === 1) {
+                enemy.paceTimer += enemy.paceFast ? EnemyManager.SURGE_FAST_TIME : EnemyManager.SURGE_SLOW_TIME;
+            }
+            else {
+                enemy.paceTimer += enemy.paceFast ? EnemyManager.CREEP_FAST_TIME : EnemyManager.CREEP_SLOW_TIME;
+            }
+            if (enemy.paceTimer <= 0) {
+                enemy.paceTimer = 0.1;
+            }
+        }
+        if (enemy.pace === 1) {
+            return enemy.paceFast ? EnemyManager.SURGE_FAST : EnemyManager.SURGE_SLOW;
+        }
+        return enemy.paceFast ? EnemyManager.CREEP_FAST : EnemyManager.CREEP_SLOW;
+    }
     move(dt, coreX, coreY, speedMultiplier = 1) {
         for (const enemy of this.enemies) {
             if (!enemy.alive) {
@@ -2525,9 +2645,18 @@ class EnemyManager {
             if (this.speedFactor) {
                 factor *= this.speedFactor(enemy, dist);
             }
+            if (factor > 0) {
+                factor *= this.paceFactor(enemy, dt);
+            }
             const step = Math.min(dist, enemy.speed * factor * dt);
             enemy.x += (dx / dist) * step;
             enemy.y += (dy / dist) * step;
+            if (enemy.type === 'WEAVER' && factor > 0 && dist > this.weaveStopDistance) {
+                enemy.weavePhase += dt * 3.4;
+                const side = Math.sin(enemy.weavePhase) * enemy.speed * factor * EnemyManager.WEAVE_SIDE * dt;
+                enemy.x += (-dy / dist) * side;
+                enemy.y += (dx / dist) * side;
+            }
             if (enemy.hitFlash > 0) {
                 enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
             }
@@ -2571,6 +2700,20 @@ class EnemyManager {
         return 'NORMAL';
     }
 }
+/**
+ * Pace patterns (speed multipliers and phase lengths, seconds).
+ * surge: slow phase then fast phase, repeating. creep: long crawl then a short fast dash.
+ */
+EnemyManager.SURGE_SLOW = 0.6;
+EnemyManager.SURGE_FAST = 1.75;
+EnemyManager.SURGE_SLOW_TIME = 1.0;
+EnemyManager.SURGE_FAST_TIME = 0.55;
+EnemyManager.CREEP_SLOW = 0.45;
+EnemyManager.CREEP_FAST = 3.1;
+EnemyManager.CREEP_SLOW_TIME = 1.5;
+EnemyManager.CREEP_FAST_TIME = 0.5;
+/** WEAVER sideways speed as a multiple of its approach speed. */
+EnemyManager.WEAVE_SIDE = 1.1;
 
 exports.EnemyManager = EnemyManager;
 };
@@ -2629,6 +2772,10 @@ function createEnemy(id, type, x, y, fromSplit = false) {
         burnTime: 0,
         marked: false,
         contactDamage: stats.contactDamage,
+        pace: type === 'DASHER' ? 2 : 0,
+        paceTimer: type === 'DASHER' ? 1.4 : 0,
+        paceFast: false,
+        weavePhase: 0,
     };
 }
 /** Resets a pooled enemy for reuse. */
@@ -2651,6 +2798,10 @@ function resetEnemy(enemy, id, type, x, y, fromSplit = false) {
     enemy.burnTime = 0;
     enemy.marked = false;
     enemy.contactDamage = stats.contactDamage;
+    enemy.pace = type === 'DASHER' ? 2 : 0;
+    enemy.paceTimer = type === 'DASHER' ? 1.4 : 0;
+    enemy.paceFast = false;
+    enemy.weavePhase = 0;
     return enemy;
 }
 
@@ -2916,8 +3067,8 @@ const ITEMS = [
     { id: 'overload_range', name: '过载范围', desc: '满蓄力释放时半径额外 +80', rarity: '稀有', maxStacks: 1 },
     { id: 'growth_shock', name: '成长冲击', desc: '本局每获得一个道具（含本道具），冲击波半径 +3%', rarity: '史诗', maxStacks: 1 },
     // Special
-    { id: 'martyr', name: '殉爆', desc: '敌人被击杀时有 25% 概率爆炸，对周围敌人造成 1 点伤害', rarity: '稀有', maxStacks: 2 },
-    { id: 'chain_kindling', name: '连锁火种', desc: '殉爆或爆炸杀死的敌人也有 25% 概率再次殉爆', rarity: '史诗', maxStacks: 1 },
+    { id: 'martyr', name: '殉爆', desc: '敌人被击杀时有 10% 概率小范围爆炸，对周围敌人造成 1 点伤害', rarity: '稀有', maxStacks: 2 },
+    { id: 'chain_kindling', name: '连锁火种', desc: '殉爆或爆炸杀死的敌人也有 10% 概率再次殉爆', rarity: '史诗', maxStacks: 1 },
     { id: 'frost_round', name: '寒霜弹', desc: '被冲击波命中但存活的敌人减速 40%，持续 1.5 秒', rarity: '普通', maxStacks: 1 },
     { id: 'shock_knockback', name: '震荡击退', desc: '被冲击波命中但存活的敌人被向外推开 60', rarity: '普通', maxStacks: 2 },
     { id: 'gravity_residue', name: '引力残留', desc: '冲击波结束后，范围内存活的敌人被向核心拉近 50', rarity: '稀有', maxStacks: 1 },
@@ -3006,63 +3157,76 @@ __factories["assets/scripts/gameplay/Waves.js"] = function (module, exports) {
 /**
  * Endless wave structure.
  * Waves come one after another; there are no bosses and no floors.
- * Each later wave spawns enemies a bit more often and contains a few more enemies,
- * so the difficulty ramps gradually. Enemy speed also grows slowly per wave.
- * The roguelike item choice appears after every 3 cleared waves.
+ * Each later wave spawns enemies more often, contains more enemies, and enemies move faster,
+ * so late waves are clearly harder. The roguelike item choice appears after every 3 cleared waves.
  * The run is endless and ends only when the core is destroyed.
+ *
+ * Enemy types unlock across waves: NORMAL + RUSHER from wave 1, ARMORED from 3, DASHER from 5,
+ * BOMBER from 6, WEAVER from 8, BRUTE from 11.
  */
 const WAVES = {
     /** Seconds of break before each wave. */
-    breakTime: 1.4,
+    breakTime: 1.2,
     /** A 3-choice item pick after this many cleared waves. */
     choiceEvery: 3,
     /** Enemies in wave 1. */
-    baseCount: 5,
+    baseCount: 6,
     /** Extra enemies per later wave. */
-    countPerWave: 1,
+    countPerWave: 1.25,
     /** Cap on enemies in one wave. */
-    maxCount: 30,
+    maxCount: 40,
     /** Seconds between spawns inside wave 1. */
-    startInterval: 0.9,
+    startInterval: 0.8,
     /** Spawn interval shrinks by this factor for each later wave. */
-    intervalDecay: 0.94,
+    intervalDecay: 0.92,
     /** Fastest spawn interval inside a wave. */
-    minInterval: 0.3,
+    minInterval: 0.18,
     /** Enemy speed grows by this fraction per later wave. */
-    speedPerWave: 0.01,
+    speedPerWave: 0.02,
     /** Cap on the per-wave speed bonus. */
-    maxSpeedBonus: 0.3,
-    /** Armored enemies first appear in this wave. */
-    armoredFrom: 4,
-    /** Bomber enemies first appear in this wave. */
-    bomberFrom: 7,
+    maxSpeedBonus: 0.6,
+    armoredFrom: 3,
+    dasherFrom: 5,
+    bomberFrom: 6,
+    weaverFrom: 8,
+    bruteFrom: 11,
+    /** From this wave, some enemies vary their pace (surge / creep-then-burst). */
+    paceFrom: 2,
 };
-/** Enemies in wave \`wave\` (1-based): 5, 6, 7, ... up to 30. */
+/** Enemies in wave \`wave\` (1-based): 6, 7, 8, ... up to 40. */
 function waveCount(wave) {
     const w = Math.max(1, Math.floor(wave));
-    return Math.min(WAVES.maxCount, WAVES.baseCount + (w - 1) * WAVES.countPerWave);
+    return Math.min(WAVES.maxCount, WAVES.baseCount + Math.floor((w - 1) * WAVES.countPerWave));
 }
-/** Seconds between spawns inside wave \`wave\` (1-based): 0.90, 0.85, 0.80, ... down to 0.30. */
+/** Seconds between spawns inside wave \`wave\` (1-based): 0.80, 0.74, 0.68, ... down to 0.18. */
 function waveSpawnInterval(wave) {
     const w = Math.max(1, Math.floor(wave));
     return Math.max(WAVES.minInterval, WAVES.startInterval * Math.pow(WAVES.intervalDecay, w - 1));
 }
-/** Enemy speed multiplier for wave \`wave\` (1-based): +1% per wave, capped at +30%. */
+/** Enemy speed multiplier for wave \`wave\` (1-based): +2% per wave, capped at +60%. */
 function waveSpeedMultiplier(wave) {
     const w = Math.max(1, Math.floor(wave));
     return 1 + Math.min(WAVES.maxSpeedBonus, WAVES.speedPerWave * (w - 1));
 }
-/**
- * Type weights for a wave. Waves 1-3: normal + rusher. Armored from wave 4,
- * bombers from wave 7. Shares move gradually toward the tougher types.
- */
+/** Chance that an enemy spawned in this wave gets a varying pace instead of a steady approach. */
+function paceChance(wave) {
+    const w = Math.max(1, Math.floor(wave));
+    if (w < WAVES.paceFrom) {
+        return 0;
+    }
+    return Math.min(0.6, 0.12 + 0.03 * (w - WAVES.paceFrom));
+}
+/** Type weights for a wave. Later waves mix more kinds. */
 function waveWeights(wave) {
     const w = Math.max(1, Math.floor(wave));
     return {
-        NORMAL: Math.max(0.32, 0.85 - 0.04 * (w - 1)),
-        RUSHER: Math.min(0.26, 0.15 + 0.008 * (w - 1)),
-        ARMORED: w >= WAVES.armoredFrom ? Math.min(0.24, 0.06 + 0.015 * (w - WAVES.armoredFrom)) : 0,
-        BOMBER: w >= WAVES.bomberFrom ? Math.min(0.2, 0.05 + 0.012 * (w - WAVES.bomberFrom)) : 0,
+        NORMAL: Math.max(0.22, 0.85 - 0.04 * (w - 1)),
+        RUSHER: Math.min(0.24, 0.15 + 0.007 * (w - 1)),
+        ARMORED: w >= WAVES.armoredFrom ? Math.min(0.2, 0.06 + 0.012 * (w - WAVES.armoredFrom)) : 0,
+        DASHER: w >= WAVES.dasherFrom ? Math.min(0.16, 0.06 + 0.01 * (w - WAVES.dasherFrom)) : 0,
+        BOMBER: w >= WAVES.bomberFrom ? Math.min(0.18, 0.05 + 0.01 * (w - WAVES.bomberFrom)) : 0,
+        WEAVER: w >= WAVES.weaverFrom ? Math.min(0.16, 0.06 + 0.01 * (w - WAVES.weaverFrom)) : 0,
+        BRUTE: w >= WAVES.bruteFrom ? Math.min(0.12, 0.04 + 0.008 * (w - WAVES.bruteFrom)) : 0,
     };
 }
 
@@ -3070,6 +3234,7 @@ exports.WAVES = WAVES;
 exports.waveCount = waveCount;
 exports.waveSpawnInterval = waveSpawnInterval;
 exports.waveSpeedMultiplier = waveSpeedMultiplier;
+exports.paceChance = paceChance;
 exports.waveWeights = waveWeights;
 };
 __factories["assets/scripts/systems/ToneSynth.js"] = function (module, exports) {

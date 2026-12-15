@@ -670,6 +670,8 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     const shot = (setup, type, x, y) => {
         const s = new GameSimulation(() => 0.99);
         s.startRound();
+        s.stage = 'break';
+        s.breakTimer = 1e9; // no wave spawns during item/skin checks
         setup(s);
         const e = s.debugSpawn(type, x, y);
         s.press();
@@ -728,6 +730,8 @@ check('config: core HP 3', GameConfig.core.hp === 3);
 
     const plasma = new GameSimulation(() => 0.99);
     plasma.startRound();
+    plasma.stage = 'break';
+    plasma.breakTimer = 1e9;
     plasma.skin = 'plasma';
     const p1 = plasma.debugSpawn('ARMORED', 0, 200);
     const p2 = plasma.debugSpawn('NORMAL', 60, 230);
@@ -755,7 +759,7 @@ check('config: core HP 3', GameConfig.core.hp === 3);
 
 //// ---- Endless waves ----
 {
-    const { WAVES, waveCount, waveSpawnInterval, waveSpeedMultiplier, waveWeights } = require(join(out, 'gameplay', 'Waves.js'));
+    const { WAVES, paceChance, waveCount, waveSpawnInterval, waveSpeedMultiplier, waveWeights } = require(join(out, 'gameplay', 'Waves.js'));
     check('waves: choice every 3 cleared waves', WAVES.choiceEvery === 3);
     let countUp = true, intervalDown = true, speedUp = true;
     for (let w = 2; w <= 60; w++) {
@@ -773,9 +777,16 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     console.log('wave ramp (wave:count/interval): ' + ramp.join(' '));
 
     const typesIn = (w) => waveWeights(w);
-    check('waves: waves 1-3 have only normal and rusher', [1, 2, 3].every((w) => typesIn(w).ARMORED === 0 && typesIn(w).BOMBER === 0 && typesIn(w).RUSHER > 0));
-    check('waves: armored from wave 4', typesIn(4).ARMORED > 0 && typesIn(3).ARMORED === 0);
-    check('waves: bombers from wave 7', typesIn(7).BOMBER > 0 && typesIn(6).BOMBER === 0);
+    check('waves: waves 1-2 have only normal and rusher', [1, 2].every((w) => ['ARMORED', 'BOMBER', 'DASHER', 'WEAVER', 'BRUTE'].every((t) => typesIn(w)[t] === 0) && typesIn(w).RUSHER > 0));
+    check('waves: armored from wave 3', typesIn(3).ARMORED > 0 && typesIn(2).ARMORED === 0);
+    check('waves: dashers from wave 5', typesIn(5).DASHER > 0 && typesIn(4).DASHER === 0);
+    check('waves: bombers from wave 6', typesIn(6).BOMBER > 0 && typesIn(5).BOMBER === 0);
+    check('waves: weavers from wave 8', typesIn(8).WEAVER > 0 && typesIn(7).WEAVER === 0);
+    check('waves: brutes from wave 11', typesIn(11).BRUTE > 0 && typesIn(10).BRUTE === 0);
+    check('waves: late waves mix all 7 types', ['NORMAL', 'RUSHER', 'ARMORED', 'DASHER', 'BOMBER', 'WEAVER', 'BRUTE'].every((t) => typesIn(14)[t] > 0));
+    check('waves: pace variation starts at wave 2 and grows', paceChance(1) === 0 && paceChance(2) > 0 && paceChance(10) > paceChance(3) && paceChance(100) <= 0.6);
+    check('waves: late waves faster than the old curve (+1%/wave, cap +30%)', waveSpeedMultiplier(15) > 1.25 && waveSpeedMultiplier(30) > 1.3);
+    check('waves: late waves spawn faster than the old curve (min 0.30s)', waveSpawnInterval(15) < 0.3 && waveSpawnInterval(30) < 0.25);
 
     // Count spawns per wave in a real simulation.
     const sim = new GameSimulation(() => 0.4);
@@ -832,6 +843,65 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     check('waves: no victory flag in the result', hud.lastResult && hud.lastResult.victory === undefined);
 }
 
+
+//// ---- Items nerf, pace patterns, new enemy types ----
+{
+    const { ITEMS } = require(join(out, 'gameplay', 'Items.js'));
+    const martyr = ITEMS.find((i) => i.id === 'martyr');
+    check('items: 殉爆 description shows 10% chance', martyr && martyr.desc.indexOf('10%') >= 0, martyr && martyr.desc);
+    check('items: still 56 items', ITEMS.length === 56, String(ITEMS.length));
+    // Pace patterns change speed over time.
+    const p = arena();
+    const surge = p.debugSpawn('NORMAL', 0, 500);
+    p.enemyManager.assignPace(surge, 1);
+    const creep = p.debugSpawn('NORMAL', 200, 500);
+    p.enemyManager.assignPace(creep, 2);
+    const seenSurge = new Set(), seenCreep = new Set();
+    for (let f = 0; f < 60 * 4; f++) {
+        p.update(STEP);
+        seenSurge.add(surge.paceFast);
+        seenCreep.add(creep.paceFast);
+    }
+    check('pace: surge enemy alternates slow and fast phases', seenSurge.has(true) && seenSurge.has(false));
+    check('pace: creep-burst enemy alternates creep and burst phases', seenCreep.has(true) && seenCreep.has(false));
+    const d = arena();
+    const dasher = d.debugSpawn('DASHER', 0, 500);
+    check('pace: DASHER always creeps then bursts', dasher.pace === 2);
+    let minD = Infinity, maxStep = 0, prev = dasher.y;
+    for (let f = 0; f < 60 * 5 && dasher.alive; f++) {
+        d.update(STEP);
+        if (dasher.alive) { const st = prev - dasher.y; if (f > 2) { minD = Math.min(minD, st); maxStep = Math.max(maxStep, st); } prev = dasher.y; }
+    }
+    check('pace: DASHER has slow and fast movement', maxStep > minD * 3, 'min ' + minD.toFixed(2) + ' max ' + maxStep.toFixed(2));
+
+    // WEAVER moves sideways.
+    const wsim = arena();
+    const wv = wsim.debugSpawn('WEAVER', 0, 520);
+    let maxX = 0;
+    for (let f = 0; f < 60 * 3 && wv.alive; f++) { wsim.update(STEP); maxX = Math.max(maxX, Math.abs(wv.x)); }
+    check('types: WEAVER weaves sideways', maxX > 15, 'maxX ' + maxX.toFixed(1));
+
+    const brute = arena().debugSpawn('BRUTE', 0, 300);
+    check('types: BRUTE has 4 HP and 2 contact damage', brute.maxHp === 4 && brute.contactDamage === 2);
+    const weaver = arena().debugSpawn('WEAVER', 0, 300);
+    check('types: WEAVER has 2 HP', weaver.maxHp === 2);
+
+    // Late wave spawns include new types and paced enemies.
+    let seed = 12345; const late = new GameSimulation(() => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; });
+    late.startRound();
+    late.core.hp = 1e6;
+    late.debugStartWave(14);
+    const types = new Set();
+    let paced = 0, total = 0;
+    const ids = new Set();
+    for (let f = 0; f < 60 * 40; f++) {
+        late.update(STEP);
+        for (const e of late.enemies) if (e.alive && !ids.has(e.id)) { ids.add(e.id); types.add(e.type); total++; if (e.pace !== 0) paced++; }
+        if (late.state === 'CHOICE') late.chooseItem(0);
+    }
+    check('types: wave 14 area spawns several enemy types', types.size >= 4, [...types].join(','));
+    check('pace: later waves contain paced enemies', paced > 0, paced + '/' + total);
+}
 
 rmSync(out, { recursive: true, force: true });
 console.log(passed + ' passed, ' + failed + ' failed');
