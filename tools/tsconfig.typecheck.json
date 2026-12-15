@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2017",
+    "module": "ES2015",
+    "moduleResolution": "node",
+    "lib": ["DOM", "ES2017"],
+    "strict": true,
+    "strictPropertyInitialization": false,
+    "noImplicitAny": true,
+    "experimentalDecorators": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "useDefineForClassFields": false,
+    "allowSyntheticDefaultImports": true,
+    "types": ["@cocos/creator-types/engine"],
+    "typeRoots": ["./node_modules"]
+  },
+  "include": ["../assets/scripts/**/*.ts"]
+}

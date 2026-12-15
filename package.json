@@ -1,0 +1,10 @@
+{
+  "name": "OVERKILL",
+  "uuid": "85f6c3d4-49de-44b1-94d4-a41edb446960",
+  "creator": {
+    "version": "3.8.8"
+  },
+  "type": "2d",
+  "version": "0.1.0",
+  "description": "OVERKILL（过载）竖屏微信小游戏。阶段 0：项目初始化，尚无玩法。"
+}

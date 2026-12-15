@@ -1,0 +1,14 @@
+{
+  "name": "overkill-tools",
+  "private": true,
+  "description": "Offline checks for the OVERKILL Cocos Creator project. Not part of the Creator build.",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "check": "node check-project.mjs",
+    "verify": "npm run check && npm run typecheck"
+  },
+  "devDependencies": {
+    "@cocos/creator-types": "3.8.8",
+    "typescript": "5.4.5"
+  }
+}
