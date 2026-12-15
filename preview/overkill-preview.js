@@ -125,10 +125,10 @@ function roundRect(x, y, w, h, r) {
 function drawStageHud() {
     if (sim.state !== 'RUNNING' && sim.state !== 'PAUSED' && sim.state !== 'CHOICE')
         return;
-    text(sim.stageLabel, 0, viewH / 2 - 170, 24, sim.inHiddenRoom ? '#D9A8FF' : rgba(C.text, 0.85));
+    text(sim.stageLabel, 0, viewH / 2 - 170, 24, sim.inFrenzy ? '#FF8A9B' : rgba(C.text, 0.85));
     if (sim.bannerTime > 0 && sim.state !== 'CHOICE') {
         ctx.globalAlpha = Math.min(1, sim.bannerTime / 0.4);
-        text(sim.banner, 0, 300, 44, sim.banner.indexOf('隐藏房') >= 0 ? '#D9A8FF' : C.energy);
+        text(sim.banner, 0, 300, 44, sim.banner.indexOf('狂潮') >= 0 ? '#FF8A9B' : C.energy);
         ctx.globalAlpha = 1;
     }
 }
@@ -650,12 +650,12 @@ function draw() {
     ctx.translate(viewW / 2, viewH / 2);
     ctx.fillStyle = C.background;
     ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
-    if (sim.inHiddenRoom && sim.state !== 'HOME') {
-        // Hidden room look: violet background with a pulsing border.
-        ctx.fillStyle = '#1B0F33';
+    if (sim.inFrenzy && sim.state !== 'HOME') {
+        // Frenzy look: dark red background with a pulsing red border.
+        ctx.fillStyle = '#2A0B14';
         ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
         ctx.lineWidth = 10;
-        ctx.strokeStyle = rgba('#C77DFF', 0.45 + 0.25 * Math.sin(performance.now() / 250));
+        ctx.strokeStyle = rgba('#FF4F69', 0.45 + 0.25 * Math.sin(performance.now() / 250));
         ctx.strokeRect(-viewW / 2 + 5, -viewH / 2 + 5, viewW - 10, viewH - 10);
     }
     const shakeX = sim.shake > 0 ? (Math.random() * 2 - 1) * sim.shake : 0;
@@ -1208,7 +1208,7 @@ const { Shockwave } = __require("assets/scripts/gameplay/Shockwave.js");
 const { DifficultySystem } = __require("assets/scripts/systems/DifficultySystem.js");
 const { ScoreSystem } = __require("assets/scripts/systems/ScoreSystem.js");
 const { RunItems } = __require("assets/scripts/gameplay/Items.js");
-const { HIDDEN, WAVES, hiddenSpawnInterval, hiddenTimeLimit, isHiddenCheckpoint, paceChance, waveCount, waveSpawnInterval, waveSpeedMultiplier, waveWeights } = __require("assets/scripts/gameplay/Waves.js");
+const { FRENZY, WAVES, frenzySpawnInterval, isFrenzyWave, paceChance, waveCount, waveSpawnInterval, waveSpeedMultiplier, waveWeights } = __require("assets/scripts/gameplay/Waves.js");
 /**
  * Engine-independent rules: core, enemies, hold-to-charge / release-to-fire
  * shockwave, explosions, splits, chain queue, HP, score, combo, difficulty,
@@ -1250,17 +1250,15 @@ class GameSimulation {
         /** Waves fully cleared this run. */
         this.wavesCleared = 0;
         this.stage = 'break';
-        /** Hidden room: seconds of spawning left. */
-        this.hiddenTimeLeft = 0;
-        this.hiddenSpawnTimer = 0;
-        /** Wave whose checkpoint opened the current hidden room. */
-        this.hiddenFromWave = 0;
-        /** Set when a checkpoint is passed in time; the room opens after any pending item choice. */
-        this.hiddenPending = false;
-        /** Hidden rooms entered this run. */
-        this.hiddenRoomsEntered = 0;
-        /** Hidden rooms survived (finished while the core was alive) this run. */
-        this.hiddenRoomsCleared = 0;
+        /** Frenzy: seconds of spawning left. */
+        this.frenzyTimeLeft = 0;
+        this.frenzySpawnTimer = 0;
+        /** Cleared wave that started the current frenzy. */
+        this.frenzyFromWave = 0;
+        /** Set when a frenzy wave is cleared; the frenzy starts after any pending item choice. */
+        this.frenzyPending = false;
+        /** Frenzies started this run. */
+        this.frenziesStarted = 0;
         this.breakTimer = 0;
         this.waveToSpawn = 0;
         this.waveSpawnTimer = 0;
@@ -1404,12 +1402,11 @@ class GameSimulation {
         this.wavesCleared = 0;
         this.stage = 'break';
         this.breakTimer = WAVES.breakTime;
-        this.hiddenTimeLeft = 0;
-        this.hiddenSpawnTimer = 0;
-        this.hiddenFromWave = 0;
-        this.hiddenPending = false;
-        this.hiddenRoomsEntered = 0;
-        this.hiddenRoomsCleared = 0;
+        this.frenzyTimeLeft = 0;
+        this.frenzySpawnTimer = 0;
+        this.frenzyFromWave = 0;
+        this.frenzyPending = false;
+        this.frenziesStarted = 0;
         this.waveToSpawn = 0;
         this.waveSpawnTimer = 0;
         this.banner = '第 1 波';
@@ -1592,13 +1589,13 @@ class GameSimulation {
     }
     /** Short HUD label, e.g. "第 3 波". */
     get stageLabel() {
-        if (this.stage === 'hidden') {
-            return '隐藏房 · 剩余 ' + Math.ceil(this.hiddenTimeLeft) + ' 秒';
+        if (this.stage === 'frenzy') {
+            return '狂潮 · 剩余 ' + Math.ceil(this.frenzyTimeLeft) + ' 秒';
         }
         return '第 ' + this.wave + ' 波';
     }
-    get inHiddenRoom() {
-        return this.stage === 'hidden';
+    get inFrenzy() {
+        return this.stage === 'frenzy';
     }
     /** Enemies still to spawn in the current wave. */
     get enemiesLeftToSpawn() {
@@ -1608,18 +1605,18 @@ class GameSimulation {
         if (this.bannerTime > 0) {
             this.bannerTime = Math.max(0, this.bannerTime - dt);
         }
-        if (this.stage === 'hidden') {
-            this.hiddenTimeLeft = Math.max(0, this.hiddenTimeLeft - dt);
-            if (this.hiddenTimeLeft <= 0) {
-                this.endHiddenRoom();
+        if (this.stage === 'frenzy') {
+            this.frenzyTimeLeft = Math.max(0, this.frenzyTimeLeft - dt);
+            if (this.frenzyTimeLeft <= 0) {
+                this.endFrenzy();
             }
             return;
         }
         if (this.stage !== 'break') {
             return;
         }
-        if (this.hiddenPending) {
-            this.startHiddenRoom();
+        if (this.frenzyPending) {
+            this.startFrenzy();
             return;
         }
         this.breakTimer -= dt;
@@ -1633,8 +1630,8 @@ class GameSimulation {
         this.events.emit('waveStart', { wave: this.wave });
     }
     updateStageSpawning(dt) {
-        if (this.stage === 'hidden') {
-            this.updateHiddenSpawning(dt);
+        if (this.stage === 'frenzy') {
+            this.updateFrenzySpawning(dt);
             return;
         }
         if (this.stage !== 'wave' || this.waveToSpawn <= 0) {
@@ -1680,8 +1677,8 @@ class GameSimulation {
             this.wave++;
             this.stage = 'break';
             this.breakTimer = WAVES.breakTime;
-            if (isHiddenCheckpoint(cleared) && this.survivalTime <= hiddenTimeLimit(cleared)) {
-                this.hiddenPending = true;
+            if (isFrenzyWave(cleared)) {
+                this.frenzyPending = true;
             }
             if (this.wavesCleared % WAVES.choiceEvery === 0) {
                 this.pendingChoices++;
@@ -1692,46 +1689,44 @@ class GameSimulation {
             }
         }
     }
-    startHiddenRoom() {
-        this.hiddenPending = false;
-        this.hiddenFromWave = this.wavesCleared;
-        this.stage = 'hidden';
-        this.hiddenTimeLeft = HIDDEN.duration;
-        this.hiddenSpawnTimer = 0.3;
-        this.hiddenRoomsEntered++;
-        this.announce('隐藏房开启！', 2.0);
-        this.events.emit('hiddenRoomStart', { wave: this.hiddenFromWave });
+    startFrenzy() {
+        this.frenzyPending = false;
+        this.frenzyFromWave = this.wavesCleared;
+        this.stage = 'frenzy';
+        this.frenzyTimeLeft = FRENZY.duration;
+        this.frenzySpawnTimer = 0.3;
+        this.frenziesStarted++;
+        this.announce('狂潮来袭！', 2.0);
+        this.events.emit('frenzyStart', { wave: this.frenzyFromWave });
     }
-    /** Continuous, faster spawns while the hidden room timer runs. No enemy count limit. */
-    updateHiddenSpawning(dt) {
-        if (this.hiddenTimeLeft <= 0) {
+    /** Continuous, faster spawns while the frenzy timer runs. No enemy count limit. */
+    updateFrenzySpawning(dt) {
+        if (this.frenzyTimeLeft <= 0) {
             return;
         }
         const sparse = Math.pow(1.15, this.items.count('sparse_assault'));
-        const interval = hiddenSpawnInterval(this.hiddenFromWave) * sparse;
-        this.hiddenSpawnTimer -= dt;
+        const interval = frenzySpawnInterval(this.frenzyFromWave) * sparse;
+        this.frenzySpawnTimer -= dt;
         let guard = 0;
-        while (this.hiddenSpawnTimer <= 0 && guard < 4) {
+        while (this.frenzySpawnTimer <= 0 && guard < 4) {
             guard++;
-            this.hiddenSpawnTimer += interval;
-            const spawned = this.enemyManager.spawnAtEdge(this.halfWidth, this.halfHeight, waveWeights(this.hiddenFromWave));
+            this.frenzySpawnTimer += interval;
+            const spawned = this.enemyManager.spawnAtEdge(this.halfWidth, this.halfHeight, waveWeights(this.frenzyFromWave));
             this.assignWavePace(spawned);
         }
-        if (this.hiddenSpawnTimer <= 0) {
-            this.hiddenSpawnTimer = interval;
+        if (this.frenzySpawnTimer <= 0) {
+            this.frenzySpawnTimer = interval;
         }
     }
-    /** The room ends: remaining enemies stay, the player gets one bonus item choice, then normal waves continue. */
-    endHiddenRoom() {
-        this.hiddenRoomsCleared++;
-        this.pendingChoices++;
+    /** The frenzy ends: remaining enemies stay, no extra item choice, then normal waves continue. */
+    endFrenzy() {
         this.stage = 'break';
         this.breakTimer = WAVES.breakTime;
-        this.announce('隐藏房结束 · 奖励道具选择', 1.8);
-        this.events.emit('hiddenRoomEnd', { wave: this.hiddenFromWave });
+        this.announce('狂潮结束', 1.4);
+        this.events.emit('frenzyEnd', { wave: this.frenzyFromWave });
     }
-    /** Debug/test helper: open the hidden room as if the checkpoint after cleared wave was passed in time. */
-    debugStartHiddenRoom(clearedWave = 6) {
+    /** Debug/test helper: start a frenzy as if the frenzy wave was just cleared. */
+    debugStartFrenzy(clearedWave = 6) {
         if (this.state !== 'RUNNING' && this.state !== 'CHOICE') {
             this.startRound();
         }
@@ -1741,12 +1736,12 @@ class GameSimulation {
             e.alive = false;
         }
         this.enemyManager.collectDead();
-        const c = Math.max(HIDDEN.every, Math.floor(clearedWave / HIDDEN.every) * HIDDEN.every);
+        const c = Math.max(FRENZY.every, Math.floor(clearedWave / FRENZY.every) * FRENZY.every);
         this.wavesCleared = c;
         this.wave = c + 1;
         this.waveToSpawn = 0;
         this.setState('RUNNING');
-        this.startHiddenRoom();
+        this.startFrenzy();
     }
     /** Debug/test helper: jump to the start of a wave. */
     debugStartWave(wave) {
@@ -3335,36 +3330,28 @@ function waveWeights(wave) {
     };
 }
 /**
- * Hidden room (隐藏房).
- * Checkpoints are cleared waves 6, 12, 18, ... If a checkpoint wave is cleared within its time limit
- * (measured by run time since the round started), the hidden room opens after that wave.
- * Each checkpoint can open the room at most once; missing one does not block later ones.
+ * Frenzy (狂潮).
+ * Every 6 cleared waves (6, 12, 18, ...), regardless of time, a frenzy starts after that wave.
+ * During a frenzy enemies spawn faster and continuously for a fixed duration, then normal waves continue.
+ * A frenzy gives no extra item choice.
  */
-const HIDDEN = {
-    /** Checkpoints every this many cleared waves. */
+const FRENZY = {
+    /** A frenzy starts after every this many cleared waves. */
     every: 6,
-    /** Time limit for the first checkpoint (wave 6), seconds. */
-    firstLimit: 90,
-    /** Extra seconds of time limit per later checkpoint. */
-    limitStep: 90,
-    /** How long enemies keep spawning in the hidden room, seconds. */
+    /** How long enemies keep spawning during a frenzy, seconds. */
     duration: 20,
-    /** Hidden room spawn interval = normal interval of the checkpoint wave times this. */
+    /** Frenzy spawn interval = normal interval of the cleared wave times this. */
     intervalFactor: 0.5,
-    /** Fastest hidden room spawn interval, seconds. */
+    /** Fastest frenzy spawn interval, seconds. */
     minInterval: 0.12,
 };
-/** True if clearing this wave is a hidden-room checkpoint (6, 12, 18, ...). */
-function isHiddenCheckpoint(clearedWave) {
-    return clearedWave > 0 && clearedWave % HIDDEN.every === 0;
+/** True if clearing this wave starts a frenzy (6, 12, 18, ...). */
+function isFrenzyWave(clearedWave) {
+    return clearedWave > 0 && clearedWave % FRENZY.every === 0;
 }
-/** Time limit in seconds for the checkpoint at cleared wave 6, 12, 18, ...: 90, 180, 270, ... */
-function hiddenTimeLimit(clearedWave) {
-    return HIDDEN.firstLimit + HIDDEN.limitStep * (clearedWave / HIDDEN.every - 1);
-}
-/** Seconds between spawns inside the hidden room opened after cleared wave. */
-function hiddenSpawnInterval(clearedWave) {
-    return Math.max(HIDDEN.minInterval, waveSpawnInterval(clearedWave) * HIDDEN.intervalFactor);
+/** Seconds between spawns during the frenzy after cleared wave. */
+function frenzySpawnInterval(clearedWave) {
+    return Math.max(FRENZY.minInterval, waveSpawnInterval(clearedWave) * FRENZY.intervalFactor);
 }
 
 exports.WAVES = WAVES;
@@ -3373,10 +3360,9 @@ exports.waveSpawnInterval = waveSpawnInterval;
 exports.waveSpeedMultiplier = waveSpeedMultiplier;
 exports.paceChance = paceChance;
 exports.waveWeights = waveWeights;
-exports.HIDDEN = HIDDEN;
-exports.isHiddenCheckpoint = isHiddenCheckpoint;
-exports.hiddenTimeLimit = hiddenTimeLimit;
-exports.hiddenSpawnInterval = hiddenSpawnInterval;
+exports.FRENZY = FRENZY;
+exports.isFrenzyWave = isFrenzyWave;
+exports.frenzySpawnInterval = frenzySpawnInterval;
 };
 __factories["assets/scripts/systems/ToneSynth.js"] = function (module, exports) {
 class ToneSynth {

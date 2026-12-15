@@ -118,10 +118,10 @@ function roundRect(x: number, y: number, w: number, h: number, r: number): void 
 
 function drawStageHud(): void {
     if (sim.state !== 'RUNNING' && sim.state !== 'PAUSED' && sim.state !== 'CHOICE') return;
-    text(sim.stageLabel, 0, viewH / 2 - 170, 24, sim.inHiddenRoom ? '#D9A8FF' : rgba(C.text, 0.85));
+    text(sim.stageLabel, 0, viewH / 2 - 170, 24, sim.inFrenzy ? '#FF8A9B' : rgba(C.text, 0.85));
     if (sim.bannerTime > 0 && sim.state !== 'CHOICE') {
         ctx.globalAlpha = Math.min(1, sim.bannerTime / 0.4);
-        text(sim.banner, 0, 300, 44, sim.banner.indexOf('隐藏房') >= 0 ? '#D9A8FF' : C.energy);
+        text(sim.banner, 0, 300, 44, sim.banner.indexOf('狂潮') >= 0 ? '#FF8A9B' : C.energy);
         ctx.globalAlpha = 1;
     }
 }
@@ -650,12 +650,12 @@ function draw(): void {
     ctx.translate(viewW / 2, viewH / 2);
     ctx.fillStyle = C.background;
     ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
-    if (sim.inHiddenRoom && sim.state !== 'HOME') {
-        // Hidden room look: violet background with a pulsing border.
-        ctx.fillStyle = '#1B0F33';
+    if (sim.inFrenzy && sim.state !== 'HOME') {
+        // Frenzy look: dark red background with a pulsing red border.
+        ctx.fillStyle = '#2A0B14';
         ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
         ctx.lineWidth = 10;
-        ctx.strokeStyle = rgba('#C77DFF', 0.45 + 0.25 * Math.sin(performance.now() / 250));
+        ctx.strokeStyle = rgba('#FF4F69', 0.45 + 0.25 * Math.sin(performance.now() / 250));
         ctx.strokeRect(-viewW / 2 + 5, -viewH / 2 + 5, viewW - 10, viewH - 10);
     }
 

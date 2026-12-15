@@ -85,37 +85,28 @@ export function waveWeights(wave: number): WaveWeights {
 }
 
 /**
- * Hidden room (隐藏房).
- * Checkpoints are cleared waves 6, 12, 18, ... If a checkpoint wave is cleared within its time limit
- * (measured by run time since the round started), the hidden room opens after that wave.
- * Each checkpoint can open the room at most once; missing one does not block later ones.
+ * Frenzy (狂潮).
+ * Every 6 cleared waves (6, 12, 18, ...), regardless of time, a frenzy starts after that wave.
+ * During a frenzy enemies spawn faster and continuously for a fixed duration, then normal waves continue.
+ * A frenzy gives no extra item choice.
  */
-export const HIDDEN = {
-    /** Checkpoints every this many cleared waves. */
+export const FRENZY = {
+    /** A frenzy starts after every this many cleared waves. */
     every: 6,
-    /** Time limit for the first checkpoint (wave 6), seconds. */
-    firstLimit: 90,
-    /** Extra seconds of time limit per later checkpoint. */
-    limitStep: 90,
-    /** How long enemies keep spawning in the hidden room, seconds. */
+    /** How long enemies keep spawning during a frenzy, seconds. */
     duration: 20,
-    /** Hidden room spawn interval = normal interval of the checkpoint wave times this. */
+    /** Frenzy spawn interval = normal interval of the cleared wave times this. */
     intervalFactor: 0.5,
-    /** Fastest hidden room spawn interval, seconds. */
+    /** Fastest frenzy spawn interval, seconds. */
     minInterval: 0.12,
 } as const;
 
-/** True if clearing this wave is a hidden-room checkpoint (6, 12, 18, ...). */
-export function isHiddenCheckpoint(clearedWave: number): boolean {
-    return clearedWave > 0 && clearedWave % HIDDEN.every === 0;
+/** True if clearing this wave starts a frenzy (6, 12, 18, ...). */
+export function isFrenzyWave(clearedWave: number): boolean {
+    return clearedWave > 0 && clearedWave % FRENZY.every === 0;
 }
 
-/** Time limit in seconds for the checkpoint at cleared wave 6, 12, 18, ...: 90, 180, 270, ... */
-export function hiddenTimeLimit(clearedWave: number): number {
-    return HIDDEN.firstLimit + HIDDEN.limitStep * (clearedWave / HIDDEN.every - 1);
-}
-
-/** Seconds between spawns inside the hidden room opened after cleared wave. */
-export function hiddenSpawnInterval(clearedWave: number): number {
-    return Math.max(HIDDEN.minInterval, waveSpawnInterval(clearedWave) * HIDDEN.intervalFactor);
+/** Seconds between spawns during the frenzy after cleared wave. */
+export function frenzySpawnInterval(clearedWave: number): number {
+    return Math.max(FRENZY.minInterval, waveSpawnInterval(clearedWave) * FRENZY.intervalFactor);
 }
