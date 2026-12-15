@@ -83,6 +83,9 @@ function arena() {
     const sim = new GameSimulation(() => 0.5);
     sim.startRound();
     sim.enemyManager.updateSpawning = () => [];
+    // Arena tests place enemies by hand: hold the wave director in its break so no wave spawns.
+    sim.stage = 'break';
+    sim.breakTimer = 1e9;
     return sim;
 }
 const alive = (sim, type) => sim.enemies.filter((e) => e.alive && (!type || e.type === type));
@@ -599,21 +602,22 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     check('items: names unique', new Set(ITEMS.map((i) => i.name)).size === ITEMS.length);
     check('items: descriptions unique', new Set(ITEMS.map((i) => i.desc)).size === ITEMS.length);
 
-    const killBoss = (sim) => {
-        for (const b of sim.bosses) {
-            b.intangible = 0;
-            b.frostArmor = false;
-            b.hp = 1;
-            b.splitDone = true;
+    // Plays until the given number of waves are cleared, killing every enemy outright.
+    const playUntilCleared = (sim, waves, stopOnChoice = true) => {
+        for (let f = 0; f < 60 * 900 && sim.wavesCleared < waves; f++) {
+            if (sim.state === 'CHOICE') {
+                if (stopOnChoice) return;
+                sim.chooseItem(0);
+                continue;
+            }
+            sim.update(STEP);
+            for (const e of sim.enemies.slice()) if (e.alive) { e.hp = 0; e.alive = false; }
         }
-        sim.press();
-        for (let f = 0; f < 200 && sim.chargeRatio < 1; f++) sim.update(STEP);
-        sim.release();
-        for (let f = 0; f < 120 && sim.state === 'RUNNING'; f++) sim.update(STEP);
     };
     const sim = new GameSimulation(() => 0.5);
     sim.startRound();
     sim.core.hp = 1e6;
+    check('waves: run starts on wave 1', sim.wave === 1 && sim.wavesCleared === 0);
     // Kill many normal enemies: no choice any more.
     for (let k = 0; k < 6; k++) {
         for (let i = 0; i < 6; i++) sim.debugSpawn('NORMAL', 60 + i * 12, 0).hp = 1;
@@ -624,11 +628,10 @@ check('config: core HP 3', GameConfig.core.hp === 3);
         for (let f = 0; f < 80; f++) sim.update(STEP);
     }
     check('roguelike: kills alone no longer trigger a choice', sim.state === 'RUNNING' && sim.items.picks === 0, sim.state + ' kills ' + sim.killsThisRun);
-    check('floors: run starts on floor 1 wave 1 area', sim.floor === 1);
-    sim.debugStartBoss(1);
-    check('floors: debug boss starts boss stage', sim.stage === 'boss' && sim.bosses.length === 1 && sim.bosses[0].boss === 1);
-    killBoss(sim);
-    check('roguelike: choice appears after defeating the floor boss', sim.state === 'CHOICE', sim.state);
+    playUntilCleared(sim, 2);
+    check('roguelike: no choice after 2 cleared waves', sim.state === 'RUNNING' && sim.wavesCleared === 2, sim.state + ' cleared ' + sim.wavesCleared);
+    playUntilCleared(sim, 3);
+    check('roguelike: choice appears after 3 cleared waves', sim.state === 'CHOICE' && sim.wavesCleared === 3, sim.state + ' cleared ' + sim.wavesCleared);
     check('roguelike: offers 3 distinct items', sim.choiceOffers.length === 3 && new Set(sim.choiceOffers.map((i) => i.id)).size === 3);
     const screens = new Screens();
     const picks = screens.buttons('CHOICE', true);
@@ -642,10 +645,14 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     check('roguelike: cannot charge while choosing', !sim.charging);
     const chosen = sim.choiceOffers[1];
     check('roguelike: pick resumes battle', sim.chooseItem(1) && sim.state === 'RUNNING');
-    check('floors: picking after a boss advances to the next floor', sim.floor === 2 && sim.wave === 1, 'floor ' + sim.floor);
+    check('waves: after the pick the run continues on wave 4', sim.wave === 4, 'wave ' + sim.wave);
     check('roguelike: picked item is owned', sim.items.count(chosen.id) >= 1);
+    playUntilCleared(sim, 6);
+    check('roguelike: next choice after 6 cleared waves', sim.state === 'CHOICE' && sim.wavesCleared === 6, sim.state + ' cleared ' + sim.wavesCleared);
+    sim.chooseItem(0);
     sim.startRound();
     check('roguelike: items reset at next round', sim.items.count(chosen.id) === 0);
+
 
     // Stat items
     const s2 = new GameSimulation(() => 0.5);
@@ -746,77 +753,85 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     check('skin blackhole: expanding wave pulls enemies inward', bhY0 - bh.e.y > bhY0 - def.e.y + 5, 'bh moved ' + (bhY0 - bh.e.y) + ' default ' + (bhY0 - def.e.y));
 }
 
-//// ---- Floors, waves and bosses ----
+//// ---- Endless waves ----
 {
-    const { BOSSES, FLOORS } = require(join(out, 'gameplay', 'Bosses.js'));
-    check('floors: 9 floors', FLOORS.count === 9 && BOSSES.length === 9);
-    check('bosses: 9 distinct names, behaviors and looks', new Set(BOSSES.map((b) => b.name)).size === 9 && new Set(BOSSES.map((b) => b.behavior)).size === 9 && new Set(BOSSES.map((b) => b.look)).size === 9);
+    const { WAVES, waveCount, waveSpawnInterval, waveSpeedMultiplier, waveWeights } = require(join(out, 'gameplay', 'Waves.js'));
+    check('waves: choice every 3 cleared waves', WAVES.choiceEvery === 3);
+    let countUp = true, intervalDown = true, speedUp = true;
+    for (let w = 2; w <= 60; w++) {
+        if (waveCount(w) < waveCount(w - 1)) countUp = false;
+        if (waveSpawnInterval(w) > waveSpawnInterval(w - 1)) intervalDown = false;
+        if (waveSpeedMultiplier(w) < waveSpeedMultiplier(w - 1)) speedUp = false;
+    }
+    check('waves: enemy count per wave never drops', countUp);
+    check('waves: spawn interval never grows (spawns get more frequent)', intervalDown && waveSpawnInterval(5) < waveSpawnInterval(1));
+    check('waves: speed multiplier never drops and is capped', speedUp && waveSpeedMultiplier(100) <= 1 + WAVES.maxSpeedBonus + 1e-9);
+    check('waves: interval has a floor', waveSpawnInterval(500) >= WAVES.minInterval - 1e-9);
+    check('waves: count has a cap', waveCount(500) <= WAVES.maxCount);
+    const ramp = [];
+    for (let w = 1; w <= 24; w++) ramp.push(w + ':' + waveCount(w) + '/' + waveSpawnInterval(w).toFixed(2) + 's');
+    console.log('wave ramp (wave:count/interval): ' + ramp.join(' '));
+
+    const typesIn = (w) => waveWeights(w);
+    check('waves: waves 1-3 have only normal and rusher', [1, 2, 3].every((w) => typesIn(w).ARMORED === 0 && typesIn(w).BOMBER === 0 && typesIn(w).RUSHER > 0));
+    check('waves: armored from wave 4', typesIn(4).ARMORED > 0 && typesIn(3).ARMORED === 0);
+    check('waves: bombers from wave 7', typesIn(7).BOMBER > 0 && typesIn(6).BOMBER === 0);
+
+    // Count spawns per wave in a real simulation.
     const sim = new GameSimulation(() => 0.4);
     sim.startRound();
     sim.core.hp = 1e6;
-    const wavesSeen = new Set();
-    let bossSeen = false;
-    let choiceAfterBoss = false;
-    let eliteSeen = false;
-    let eliteStronger = true;
-    for (let f = 0; f < 60 * 600 && sim.floor === 1; f++) {
-        if (sim.state === 'CHOICE') { choiceAfterBoss = bossSeen; sim.chooseItem(0); continue; }
+    const spawned = new Map();
+    const intervals = new Map();
+    const lastSpawn = new Map();
+    const wavesSeen = [];
+    const choiceAt = [];
+    let bossLike = false;
+    for (let f = 0; f < 60 * 900 && !(sim.wavesCleared >= 9 && sim.state === 'CHOICE'); f++) {
+        if (sim.state === 'CHOICE') { choiceAt.push(sim.wavesCleared); sim.chooseItem(0); continue; }
         sim.update(STEP);
-        if (sim.stage === 'wave') wavesSeen.add(sim.wave);
-        if (sim.stage === 'boss') bossSeen = true;
-        for (const e of sim.enemies) {
-            if (e.elite) {
-                eliteSeen = true;
-                if (!(e.maxHp >= GameConfig.enemies[e.type].hp + 1 && e.contactDamage >= 2)) eliteStronger = false;
+        if (sim.stage === 'wave') {
+            if (!wavesSeen.includes(sim.wave)) wavesSeen.push(sim.wave);
+            for (const e of sim.enemies) {
+                const set = spawned.get(sim.wave) || new Set();
+                if (!set.has(e.id)) {
+                    set.add(e.id);
+                    const prev = lastSpawn.get(sim.wave);
+                    if (prev !== undefined) {
+                        const list = intervals.get(sim.wave) || [];
+                        list.push(sim.survivalTime - prev);
+                        intervals.set(sim.wave, list);
+                    }
+                    lastSpawn.set(sim.wave, sim.survivalTime);
+                }
+                spawned.set(sim.wave, set);
+                if (e.maxHp > GameConfig.enemies[e.type].hp || e.contactDamage > 1) bossLike = true;
             }
         }
-        // clear enemies with direct damage except keep flow natural: kill all non-boss? kill everything
-        if (f % 20 === 0) {
-            for (const e of sim.enemies.slice()) if (e.alive && e.boss === 0) { e.intangible = 0; e.frostArmor = false; e.splitDone = true; e.hp = 0; e.alive = false; }
-        }
-        if (sim.cooldownLeft <= 0 && !sim.charging && sim.state === 'RUNNING') sim.press();
-        if (sim.charging && sim.chargeRatio >= 1) sim.release();
+        for (const e of sim.enemies.slice()) if (e.alive) { e.hp = 0; e.alive = false; }
     }
-    check('floors: floor 1 has 3 waves then a boss', wavesSeen.has(1) && wavesSeen.has(2) && wavesSeen.has(3) && bossSeen, [...wavesSeen].join(','));
-    check('floors: boss fight spawns stronger elite enemies', eliteSeen && eliteStronger);
-    check('floors: defeating floor 1 boss leads to floor 2', sim.floor === 2, 'floor ' + sim.floor);
-    void choiceAfterBoss;
+    check('waves: waves run one after another 1..9', wavesSeen.slice(0, 9).join(',') === '1,2,3,4,5,6,7,8,9', wavesSeen.join(','));
+    const counts = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((w) => (spawned.get(w) || new Set()).size);
+    check('waves: each wave spawns its configured count', counts.every((c, i) => c === waveCount(i + 1)), counts.join(','));
+    check('waves: no strengthened (elite/boss) enemies appear', !bossLike);
+    const avg = (w) => { const l = intervals.get(w) || []; return l.length ? l.reduce((a, b) => a + b, 0) / l.length : NaN; };
+    check('waves: later waves spawn more often than early waves', avg(8) < avg(2) && avg(4) < avg(1), [1, 2, 4, 8].map((w) => w + ':' + avg(w).toFixed(2)).join(' '));
+    if (sim.state === 'CHOICE') choiceAt.push(sim.wavesCleared);
+    check('waves: choices at 3, 6 and 9 cleared waves', choiceAt.join(',') === '3,6,9', choiceAt.join(','));
 
-    // Each boss can be spawned and has its stats.
-    for (let fl = 1; fl <= 9; fl++) {
-        const s = new GameSimulation(() => 0.5);
-        s.startRound();
-        s.debugStartBoss(fl);
-        const b = s.bosses[0];
-        check('boss ' + fl + ' ' + BOSSES[fl - 1].name + ' spawns with its own HP', !!b && b.boss === fl && b.maxHp === BOSSES[fl - 1].hp);
-    }
-    const win = new GameSimulation(() => 0.5);
-    win.startRound();
-    win.debugStartBoss(9);
-    const fb = win.bosses[0];
-    fb.hp = 0; fb.alive = false;
-    // trigger defeat through damage path
-    win.debugStartBoss(9);
-    const fb2 = win.bosses[0];
-    fb2.hp = 1;
-    win.press();
-    for (let f = 0; f < 200 && win.chargeRatio < 1; f++) win.update(STEP);
-    win.release();
-    for (let f = 0; f < 150 && win.state === 'RUNNING'; f++) win.update(STEP);
-    check('floors: defeating the floor 9 boss wins the run', win.state === 'RESULT' && win.lastResult && win.lastResult.victory === true, win.state);
-
-    const six = new GameSimulation(() => 0.5);
-    six.startRound();
-    six.debugStartBoss(6);
-    const sb = six.bosses[0];
-    sb.hp = Math.ceil(sb.maxHp / 2) + 1;
-    // damage via debug: use shockwave
-    six.press();
-    for (let f = 0; f < 300 && six.chargeRatio < 1; f++) six.update(STEP);
-    six.release();
-    for (let f = 0; f < 120; f++) six.update(STEP);
-    check('boss 6 双子魔像 splits into two at half HP', six.bosses.length === 2, 'bosses ' + six.bosses.length + ' hp ' + sb.hp);
+    // HUD label and result.
+    const hud = new GameSimulation(() => 0.5);
+    hud.startRound();
+    check('waves: HUD label shows the current wave', hud.stageLabel === '第 1 波', hud.stageLabel);
+    hud.debugStartWave(7);
+    check('waves: debug wave jump', hud.wave === 7 && hud.stageLabel === '第 7 波', hud.stageLabel);
+    hud.debugSpawn('NORMAL', 0, 0);
+    hud.core.hp = 1;
+    for (let f = 0; f < 10 && hud.state === 'RUNNING'; f++) hud.update(STEP);
+    check('waves: run ends on death with the wave reached', hud.state === 'RESULT' && hud.lastResult && hud.lastResult.waveReached === 7 && hud.lastResult.wavesCleared === 6, hud.state + ' ' + JSON.stringify(hud.lastResult && [hud.lastResult.waveReached, hud.lastResult.wavesCleared]));
+    check('waves: no victory flag in the result', hud.lastResult && hud.lastResult.victory === undefined);
 }
+
 
 rmSync(out, { recursive: true, force: true });
 console.log(passed + ' passed, ' + failed + ' failed');

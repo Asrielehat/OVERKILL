@@ -27,7 +27,6 @@ const { SafeStorage } = __require("assets/scripts/platform/Storage.js");
 const { SKINS, SkinSystem } = __require("assets/scripts/systems/SkinSystem.js");
 const { CoinSystem } = __require("assets/scripts/systems/CoinSystem.js");
 const { ChargeVisuals } = __require("assets/scripts/ui/ChargeVisuals.js");
-const { bossFor } = __require("assets/scripts/gameplay/Bosses.js");
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const sim = new GameSimulation();
@@ -120,188 +119,14 @@ function roundRect(x, y, w, h, r) {
     ctx.arcTo(x, y, x + w, y, r);
     ctx.closePath();
 }
-function drawBoss(e) {
-    const def = bossFor(e.boss);
-    const x = e.x;
-    const y = -e.y;
-    const r = e.radius;
-    const flash = e.hitFlash > 0;
-    const main = flash ? '#FFFFFF' : def.color;
-    const t = performance.now() / 1000;
-    ctx.save();
-    ctx.globalAlpha = e.intangible > 0 ? 0.35 : 1;
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = main;
-    ctx.fillStyle = flash ? '#FFFFFF' : rgba(def.color, 0.45);
-    switch (e.boss) {
-        case 1:
-            polygon(x, y, r * 1.18, 6, t * 0.3);
-            ctx.strokeStyle = rgba(def.accent, 0.7);
-            ctx.stroke();
-            polygon(x, y, r, 6, Math.PI / 6);
-            ctx.fillStyle = flash ? '#FFFFFF' : rgba(def.color, 0.7);
-            ctx.fill();
-            ctx.strokeStyle = main;
-            ctx.stroke();
-            if (e.bossMode === 1) {
-                circle(x, y, r * (1.3 + 0.1 * Math.sin(t * 30)));
-                ctx.strokeStyle = C.danger;
-                ctx.stroke();
-            }
-            break;
-        case 2:
-            ctx.save();
-            ctx.translate(-Math.cos(e.bossAngle) * 14, 0);
-            polygon(x, y, r * 1.2, 4, Math.PI / 4);
-            ctx.strokeStyle = rgba(def.color, 0.3);
-            ctx.stroke();
-            ctx.restore();
-            ctx.save();
-            ctx.translate(x, y);
-            ctx.scale(0.7, 1.35);
-            polygon(0, 0, r, 4, Math.PI / 4);
-            ctx.fill();
-            ctx.stroke();
-            ctx.restore();
-            break;
-        case 3:
-            circle(x, y, r);
-            ctx.fill();
-            ctx.stroke();
-            for (let i = 0; i < 5; i++) {
-                const a = t * 0.8 + (i * Math.PI * 2) / 5;
-                circle(x + Math.cos(a) * r * 0.62, y + Math.sin(a) * r * 0.62, r * 0.17);
-                ctx.fillStyle = def.accent;
-                ctx.fill();
-            }
-            circle(x, y, r * 0.3 + Math.sin(t * 5) * 3);
-            ctx.fillStyle = C.danger;
-            ctx.fill();
-            break;
-        case 4:
-            polygon(x, y, r, 4, Math.PI / 4);
-            ctx.fill();
-            ctx.stroke();
-            polygon(x, y, r * 0.5, 4, Math.PI / 4 + t);
-            ctx.strokeStyle = def.accent;
-            ctx.stroke();
-            ctx.lineWidth = 9;
-            ctx.strokeStyle = rgba('#BFE0FF', 0.9);
-            ctx.beginPath();
-            ctx.arc(x, -(-y), r + 14, -e.shieldAngle - Math.PI / 3, -e.shieldAngle + Math.PI / 3);
-            ctx.stroke();
-            break;
-        case 5:
-            polygon(x, y, r, 3, -Math.PI / 2 + Math.sin(t) * 0.1);
-            ctx.fill();
-            ctx.stroke();
-            circle(x, y, r * 1.35);
-            ctx.lineWidth = 2;
-            ctx.strokeStyle = rgba(def.accent, 0.6);
-            ctx.stroke();
-            for (let i = 0; i < 3; i++) {
-                const a = t * 1.6 + (i * Math.PI * 2) / 3;
-                circle(x + Math.cos(a) * r * 1.35, y + Math.sin(a) * r * 1.35, 7);
-                ctx.fillStyle = def.accent;
-                ctx.fill();
-            }
-            break;
-        case 6:
-            for (const s of [-1, 1]) {
-                circle(x + s * r * 0.42, y, r * 0.72);
-                ctx.fillStyle = flash ? '#FFFFFF' : rgba(def.color, 0.55);
-                ctx.fill();
-                ctx.strokeStyle = main;
-                ctx.stroke();
-            }
-            break;
-        case 7:
-            circle(x + 16, y - 10, r);
-            ctx.strokeStyle = rgba(def.color, 0.3);
-            ctx.stroke();
-            circle(x, y, r);
-            ctx.fillStyle = flash ? '#FFFFFF' : rgba(def.color, 0.3);
-            ctx.fill();
-            ctx.strokeStyle = main;
-            ctx.stroke();
-            circle(x, y, r * 0.45);
-            ctx.fillStyle = def.accent;
-            ctx.fill();
-            break;
-        case 8:
-            polygon(x, y, r, 8, Math.PI / 8);
-            ctx.fill();
-            ctx.stroke();
-            if (e.frostArmor) {
-                for (let i = 0; i < 8; i++) {
-                    const a = (i * Math.PI) / 4;
-                    polygon(x + Math.cos(a) * r * 1.05, y + Math.sin(a) * r * 1.05, r * 0.22, 3, a);
-                    ctx.fillStyle = rgba('#FFFFFF', 0.85);
-                    ctx.fill();
-                }
-            }
-            polygon(x, y, r * 0.45, 6, t * 0.5);
-            ctx.strokeStyle = def.accent;
-            ctx.stroke();
-            break;
-        default:
-            for (let i = 0; i < 3; i++) {
-                circle(x, y, r + 10 + i * 9);
-                ctx.lineWidth = 3;
-                ctx.strokeStyle = rgba(i % 2 ? def.accent : def.color, 0.7);
-                ctx.beginPath();
-                const a0 = t * (i % 2 ? -1.2 : 1.5) + i;
-                ctx.arc(x, y, r + 10 + i * 9, a0, a0 + Math.PI * 1.3);
-                ctx.stroke();
-            }
-            circle(x, y, r);
-            ctx.fillStyle = flash ? '#FFFFFF' : rgba(def.color, 0.6);
-            ctx.fill();
-            ctx.lineWidth = 4;
-            ctx.strokeStyle = main;
-            ctx.stroke();
-            circle(x, y, r * 0.4);
-            ctx.fillStyle = def.accent;
-            ctx.fill();
-            break;
-    }
-    ctx.restore();
-}
-function drawEliteRing(e) {
-    circle(e.x, -e.y, e.radius + 6);
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = rgba('#FFC857', 0.9);
-    ctx.setLineDash([6, 5]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-}
 function drawStageHud() {
     if (sim.state !== 'RUNNING' && sim.state !== 'PAUSED' && sim.state !== 'CHOICE')
         return;
-    text(sim.stageLabel, 0, viewH / 2 - 170, 24, sim.stage === 'boss' ? C.danger : rgba(C.text, 0.85));
-    const bosses = sim.bosses;
-    if (sim.stage === 'boss' && bosses.length > 0) {
-        const def = bossFor(sim.floor);
-        const hp = bosses.reduce((a, b) => a + b.hp, 0);
-        const max = bosses.reduce((a, b) => a + b.maxHp, 0);
-        const w = 420;
-        const y = viewH / 2 - 205;
-        roundRect(-w / 2, -y - 9, w, 18, 9);
-        ctx.fillStyle = 'rgba(20, 30, 52, 0.9)';
-        ctx.fill();
-        roundRect(-w / 2, -y - 9, Math.max(18, w * (hp / max)), 18, 9);
-        ctx.fillStyle = def.color;
-        ctx.fill();
-        text(hp + ' / ' + max, 0, y, 16, '#0B1020');
-    }
+    text(sim.stageLabel, 0, viewH / 2 - 170, 24, rgba(C.text, 0.85));
     if (sim.bannerTime > 0 && sim.state !== 'CHOICE') {
         ctx.globalAlpha = Math.min(1, sim.bannerTime / 0.4);
-        text(sim.banner, 0, 300, 44, sim.banner.indexOf('BOSS') >= 0 ? C.danger : C.energy);
+        text(sim.banner, 0, 300, 44, C.energy);
         ctx.globalAlpha = 1;
-    }
-    if (sim.frostPulseFlash > 0) {
-        ctx.fillStyle = rgba('#BDEEFF', 0.18 * (sim.frostPulseFlash / 0.6));
-        ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
     }
 }
 function drawEnemy(type, x, y, radius, hp, maxHp, flash) {
@@ -699,7 +524,7 @@ function drawChoiceScreen() {
     ctx.fillStyle = 'rgba(5, 7, 15, 0.72)';
     ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
     text('选择一个道具', 0, 400, 48, C.text);
-    text('击败第 ' + sim.floor + ' 层 BOSS · 选择后进入第 ' + (sim.floor + 1) + ' 层', 0, 345, 24, rgba(C.text, 0.75));
+    text('已通过第 ' + sim.wavesCleared + ' 波 · 每通过 3 波可选择一次', 0, 345, 24, rgba(C.text, 0.75));
     sim.choiceOffers.forEach((item, i) => {
         const r = choiceCardRect(i);
         const rc = rarityColor(item.rarity);
@@ -802,13 +627,7 @@ function draw() {
         for (const e of sim.enemies) {
             if (!e.alive)
                 continue;
-            if (e.boss > 0) {
-                drawBoss(e);
-                continue;
-            }
             drawEnemy(e.type, e.x, -e.y, e.radius, e.hp, e.maxHp, e.hitFlash > 0);
-            if (e.elite)
-                drawEliteRing(e);
         }
         drawReleaseFx();
         for (const wave of sim.shockwaves) {
@@ -871,8 +690,8 @@ function draw() {
     }
     if (sim.state === 'RESULT' && sim.lastResult) {
         const r = sim.lastResult;
-        text(r.victory ? '通关！九层全部击破' : '核心被摧毁', 0, 260, r.victory ? 46 : 52, r.victory ? C.coin : C.danger);
-        text('到达第 ' + r.floorReached + ' 层 · 击败 BOSS ' + sim.bossesDefeated + ' 个', 0, 210, 24, C.text);
+        text('核心被摧毁', 0, 260, 52, C.danger);
+        text('到达第 ' + r.waveReached + ' 波 · 通过 ' + r.wavesCleared + ' 波', 0, 210, 24, C.text);
         text(String(r.score), 0, 160, 80, C.text);
         text((r.isNewBest ? '新纪录！ ' : '') + '最高分 ' + r.bestScore, 0, 90, 30, r.isNewBest ? C.coin : C.text);
         text('生存时间 ' + r.survivalTime.toFixed(1) + ' 秒', 0, 20, 30, C.text);
@@ -1313,7 +1132,7 @@ const { Shockwave } = __require("assets/scripts/gameplay/Shockwave.js");
 const { DifficultySystem } = __require("assets/scripts/systems/DifficultySystem.js");
 const { ScoreSystem } = __require("assets/scripts/systems/ScoreSystem.js");
 const { RunItems } = __require("assets/scripts/gameplay/Items.js");
-const { FLOORS, bossFor, waveSize, waveWeights } = __require("assets/scripts/gameplay/Bosses.js");
+const { WAVES, waveCount, waveSpawnInterval, waveSpeedMultiplier, waveWeights } = __require("assets/scripts/gameplay/Waves.js");
 /**
  * Engine-independent rules: core, enemies, hold-to-charge / release-to-fire
  * shockwave, explosions, splits, chain queue, HP, score, combo, difficulty,
@@ -1349,23 +1168,18 @@ class GameSimulation {
         this.poisonPools = [];
         /** Skin used for this run. Set by the view before starting a round. */
         this.skin = 'default';
-        // Floor / wave / boss progression.
-        this.floor = 1;
-        /** 1..wavesPerFloor during waves; wavesPerFloor + 1 during the boss fight. */
+        // Endless wave progression (no bosses, no floors).
+        /** Current wave, 1-based. */
         this.wave = 1;
+        /** Waves fully cleared this run. */
+        this.wavesCleared = 0;
         this.stage = 'break';
         this.breakTimer = 0;
         this.waveToSpawn = 0;
         this.waveSpawnTimer = 0;
-        this.bossMinionTimer = 0;
-        /** Set when a boss of floors 1-8 is defeated; the next floor starts after the choice. */
-        this.advanceAfterChoice = false;
-        /** Banner text for floor/wave/boss announcements. */
+        /** Banner text for wave announcements. */
         this.banner = '';
         this.bannerTime = 0;
-        this.bossesDefeated = 0;
-        this.frostPulseFlash = 0;
-        this.victory = false;
         this.state = 'HOME';
         this.round = 0;
         this.survivalTime = 0;
@@ -1499,19 +1313,14 @@ class GameSimulation {
         this.items.reset();
         this.choiceOffers = [];
         this.pendingChoices = 0;
-        this.floor = 1;
         this.wave = 1;
+        this.wavesCleared = 0;
         this.stage = 'break';
-        this.breakTimer = FLOORS.breakTime;
+        this.breakTimer = WAVES.breakTime;
         this.waveToSpawn = 0;
         this.waveSpawnTimer = 0;
-        this.bossMinionTimer = 0;
-        this.advanceAfterChoice = false;
-        this.bossesDefeated = 0;
-        this.victory = false;
-        this.banner = '第 1 层';
+        this.banner = '第 1 波';
         this.bannerTime = 1.8;
-        this.frostPulseFlash = 0;
         this.killsThisRun = 0;
         this.shotsFired = 0;
         this.shields = 0;
@@ -1655,7 +1464,7 @@ class GameSimulation {
         }
         this.core.update(dt);
         this.combo.update(dt);
-        this.updateFloorDirector(dt);
+        this.updateWaveDirector(dt);
         if (this.state !== 'RUNNING') {
             return;
         }
@@ -1669,8 +1478,7 @@ class GameSimulation {
         };
         void spawnInterval;
         this.updateStageSpawning(dt);
-        this.enemyManager.move(dt, this.core.x, this.core.y, diff.speedMultiplier * (1 + 0.03 * (this.floor - 1)));
-        this.updateBosses(dt);
+        this.enemyManager.move(dt, this.core.x, this.core.y, diff.speedMultiplier * waveSpeedMultiplier(this.wave));
         this.updateRunEffects(dt);
         this.checkCoreContacts();
         this.updateShockwaves(dt);
@@ -1678,37 +1486,28 @@ class GameSimulation {
         this.applyEchoDamage();
         this.resolveChain();
         this.enemyManager.collectDead();
-        this.maybeOfferChoice();
         this.checkStageClear();
+        this.maybeOfferChoice();
         if (this.core.dead) {
             this.finishRound();
         }
     }
-    // ---------------- Floor / wave / boss director ----------------
+    // ---------------- Wave director ----------------
     announce(text, time = 1.8) {
         this.banner = text;
         this.bannerTime = time;
     }
-    get bossDef() {
-        return this.stage === 'boss' ? bossFor(this.floor) : null;
-    }
-    /** Boss enemies currently alive (floor 6 can have two). */
-    get bosses() {
-        return this.enemyManager.enemies.filter((e) => e.alive && e.boss > 0);
-    }
-    /** Short HUD label, e.g. "第 2 层 · 第 3 波" or "第 2 层 · BOSS 疾风猎手". */
+    /** Short HUD label, e.g. "第 3 波". */
     get stageLabel() {
-        if (this.stage === 'boss' || this.stage === 'cleared') {
-            return '第 ' + this.floor + ' 层 · BOSS ' + bossFor(this.floor).name + (this.stage === 'cleared' ? ' 击破' : '');
-        }
-        return '第 ' + this.floor + ' 层 · 第 ' + Math.min(this.wave, FLOORS.wavesPerFloor) + '/' + FLOORS.wavesPerFloor + ' 波';
+        return '第 ' + this.wave + ' 波';
     }
-    updateFloorDirector(dt) {
+    /** Enemies still to spawn in the current wave. */
+    get enemiesLeftToSpawn() {
+        return this.waveToSpawn;
+    }
+    updateWaveDirector(dt) {
         if (this.bannerTime > 0) {
             this.bannerTime = Math.max(0, this.bannerTime - dt);
-        }
-        if (this.frostPulseFlash > 0) {
-            this.frostPulseFlash = Math.max(0, this.frostPulseFlash - dt);
         }
         if (this.stage !== 'break') {
             return;
@@ -1717,382 +1516,68 @@ class GameSimulation {
         if (this.breakTimer > 0) {
             return;
         }
-        if (this.wave > FLOORS.wavesPerFloor) {
-            this.startBossFight();
-        }
-        else {
-            this.stage = 'wave';
-            this.waveToSpawn = waveSize(this.floor, this.wave);
-            this.waveSpawnTimer = 0.2;
-            this.announce('第 ' + this.floor + ' 层 · 第 ' + this.wave + ' 波', 1.4);
-        }
+        this.stage = 'wave';
+        this.waveToSpawn = waveCount(this.wave);
+        this.waveSpawnTimer = 0.2;
+        this.announce('第 ' + this.wave + ' 波', 1.4);
+        this.events.emit('waveStart', { wave: this.wave });
     }
     updateStageSpawning(dt) {
+        if (this.stage !== 'wave' || this.waveToSpawn <= 0) {
+            return;
+        }
         const sparse = Math.pow(1.15, this.items.count('sparse_assault'));
-        if (this.stage === 'wave' && this.waveToSpawn > 0) {
-            this.waveSpawnTimer -= dt;
-            let guard = 0;
-            while (this.waveSpawnTimer <= 0 && this.waveToSpawn > 0 && guard < 4) {
-                guard++;
-                this.waveSpawnTimer += FLOORS.waveSpawnInterval * sparse;
-                this.enemyManager.spawnAtEdge(this.halfWidth, this.halfHeight, waveWeights(this.floor));
-                this.waveToSpawn--;
-            }
+        const interval = waveSpawnInterval(this.wave) * sparse;
+        this.waveSpawnTimer -= dt;
+        let guard = 0;
+        while (this.waveSpawnTimer <= 0 && this.waveToSpawn > 0 && guard < 4) {
+            guard++;
+            this.waveSpawnTimer += interval;
+            this.enemyManager.spawnAtEdge(this.halfWidth, this.halfHeight, waveWeights(this.wave));
+            this.waveToSpawn--;
         }
-        else if (this.stage === 'boss') {
-            // Boss fights add stronger minions.
-            this.bossMinionTimer -= dt;
-            if (this.bossMinionTimer <= 0) {
-                this.bossMinionTimer += Math.max(1.1, 2.6 - 0.15 * this.floor) * sparse;
-                const minions = this.enemyManager.enemies.filter((e) => e.alive && e.boss === 0).length;
-                if (minions < 6 + this.floor) {
-                    this.spawnElite();
-                }
-            }
+        if (this.waveSpawnTimer <= 0) {
+            this.waveSpawnTimer = interval;
         }
     }
-    spawnElite(type, x, y) {
-        const e = type === undefined || x === undefined || y === undefined
-            ? this.enemyManager.spawnAtEdge(this.halfWidth, this.halfHeight, waveWeights(Math.min(9, this.floor + 1)))
-            : this.enemyManager.spawn(type, x, y);
-        this.makeElite(e);
-        return e;
-    }
-    /** Boss-fight enemies are stronger: +1 HP, +25% speed, slightly bigger, +1 contact damage, more score. */
-    makeElite(e) {
-        e.elite = true;
-        e.hp += 1;
-        e.maxHp += 1;
-        e.speed *= 1.25;
-        e.radius *= 1.15;
-        e.contactDamage += 1;
-        e.scoreValue = Math.round(GameConfig.enemies[e.type].score * 1.5);
-    }
-    startBossFight() {
-        this.stage = 'boss';
-        const def = bossFor(this.floor);
-        const boss = this.enemyManager.spawn('NORMAL', 0, Math.min(this.halfHeight - 330, 330));
-        this.initBoss(boss, def, false);
-        this.bossMinionTimer = 2.5;
-        this.announce('BOSS · ' + def.name, 2.2);
-        this.events.emit('bossAppear', { floor: this.floor, name: def.name });
-    }
-    initBoss(boss, def, twin) {
-        boss.boss = def.floor;
-        boss.twin = twin;
-        boss.hp = twin ? Math.ceil(def.hp / 2) : def.hp;
-        boss.maxHp = boss.hp;
-        boss.speed = 0; // bosses move themselves in updateBosses
-        boss.radius = twin ? def.radius * 0.72 : def.radius;
-        boss.contactDamage = def.contactDamage;
-        boss.scoreValue = twin ? Math.round(def.score / 2) : def.score;
-        boss.bossTimer = 2.5;
-        boss.bossMode = 0;
-        boss.bossAngle = Math.atan2(boss.y - this.core.y, boss.x - this.core.x);
-        boss.frostArmor = def.behavior === 'frost';
-    }
+    /** A wave is cleared when all its enemies have spawned and none are alive. */
     checkStageClear() {
         if (this.state !== 'RUNNING' || this.core.dead) {
             return;
         }
         if (this.stage === 'wave' && this.waveToSpawn === 0 && this.enemyManager.aliveCount === 0 && this.chain.length === 0) {
+            const cleared = this.wave;
+            this.wavesCleared++;
+            this.events.emit('waveCleared', { wave: cleared });
             this.wave++;
             this.stage = 'break';
-            this.breakTimer = FLOORS.breakTime;
-            if (this.wave > FLOORS.wavesPerFloor) {
-                this.announce('BOSS 即将出现', 1.4);
+            this.breakTimer = WAVES.breakTime;
+            if (this.wavesCleared % WAVES.choiceEvery === 0) {
+                this.pendingChoices++;
+                this.announce('第 ' + cleared + ' 波通过 · 选择道具', 1.2);
+            }
+            else {
+                this.announce('第 ' + cleared + ' 波通过', 1.0);
             }
         }
     }
-    onBossDefeated(boss) {
-        if (this.bosses.length > 0) {
-            return;
-        }
-        this.bossesDefeated++;
-        this.events.emit('bossDefeated', { floor: this.floor });
-        // Clear remaining minions without counting them.
-        for (const e of this.enemyManager.enemies) {
-            if (e.alive && e.boss === 0) {
-                e.alive = false;
-            }
-        }
-        this.shockwaves.length = 0;
-        if (this.floor >= FLOORS.count) {
-            this.stage = 'cleared';
-            this.victory = true;
-            this.scoring.score += 500;
-            this.finishRound();
-            return;
-        }
-        this.stage = 'cleared';
-        this.advanceAfterChoice = true;
-        this.pendingChoices++;
-        this.announce('第 ' + this.floor + ' 层 BOSS 击破', 1.6);
-    }
-    startNextFloor() {
-        this.floor++;
-        this.wave = 1;
-        this.stage = 'break';
-        this.breakTimer = FLOORS.breakTime;
-        this.announce('第 ' + this.floor + ' 层', 1.8);
-    }
-    /** Debug/test helper: jump straight to the boss fight of a floor. */
-    debugStartBoss(floor) {
+    /** Debug/test helper: jump to the start of a wave. */
+    debugStartWave(wave) {
         if (this.state !== 'RUNNING' && this.state !== 'CHOICE') {
             this.startRound();
         }
         this.choiceOffers = [];
         this.pendingChoices = 0;
-        this.advanceAfterChoice = false;
         for (const e of this.enemyManager.enemies) {
             e.alive = false;
         }
         this.enemyManager.collectDead();
-        this.floor = Math.max(1, Math.min(FLOORS.count, Math.floor(floor)));
-        this.wave = FLOORS.wavesPerFloor + 1;
+        this.wave = Math.max(1, Math.floor(wave));
+        this.wavesCleared = this.wave - 1;
+        this.stage = 'break';
+        this.breakTimer = 0.05;
+        this.waveToSpawn = 0;
         this.setState('RUNNING');
-        this.startBossFight();
-    }
-    moveToward(e, tx, ty, speed, dt) {
-        const dx = tx - e.x;
-        const dy = ty - e.y;
-        const d = Math.hypot(dx, dy);
-        if (d < 0.001) {
-            return;
-        }
-        const step = Math.min(d, speed * dt);
-        e.x += (dx / d) * step;
-        e.y += (dy / d) * step;
-    }
-    updateBosses(dt) {
-        for (const b of this.enemyManager.enemies) {
-            if (!b.alive || b.boss === 0) {
-                continue;
-            }
-            if (b.intangible > 0) {
-                b.intangible = Math.max(0, b.intangible - dt);
-            }
-            let slow = 1;
-            if (b.stunTime > 0) {
-                b.stunTime = Math.max(0, b.stunTime - dt);
-                continue;
-            }
-            if (b.slowTime > 0) {
-                b.slowTime = Math.max(0, b.slowTime - dt);
-                slow = b.slowFactor;
-            }
-            const def = bossFor(b.boss);
-            const dx = this.core.x - b.x;
-            const dy = this.core.y - b.y;
-            const dist = Math.hypot(dx, dy) || 1;
-            const speed = def.speed * slow * (b.twin ? 1.35 : 1);
-            b.bossTimer -= dt;
-            const behavior = b.twin ? 'split' : def.behavior;
-            switch (behavior) {
-                case 'slam': {
-                    // mode 0 walk, 1 wind-up (stopped), 2 slam dash
-                    if (b.bossMode === 0) {
-                        this.moveToward(b, this.core.x, this.core.y, speed, dt);
-                        if (b.bossTimer <= 0) {
-                            b.bossMode = 1;
-                            b.bossTimer = 0.8;
-                        }
-                    }
-                    else if (b.bossMode === 1) {
-                        if (b.bossTimer <= 0) {
-                            b.bossMode = 2;
-                            b.bossTimer = 0.7;
-                        }
-                    }
-                    else {
-                        this.moveToward(b, this.core.x, this.core.y, speed * 7, dt);
-                        if (b.bossTimer <= 0) {
-                            b.bossMode = 0;
-                            b.bossTimer = 3.2;
-                        }
-                    }
-                    break;
-                }
-                case 'strafe': {
-                    if (b.bossMode === 1) {
-                        this.moveToward(b, this.core.x, this.core.y, speed * 5, dt);
-                        if (b.bossTimer <= 0) {
-                            b.bossMode = 0;
-                            b.bossTimer = 2.2;
-                        }
-                        break;
-                    }
-                    // weave sideways while approaching
-                    b.bossAngle += dt * 3.2;
-                    const side = Math.cos(b.bossAngle) * speed * 1.6;
-                    const ux = dx / dist;
-                    const uy = dy / dist;
-                    b.x += (ux * speed - uy * side) * dt;
-                    b.y += (uy * speed + ux * side) * dt;
-                    if (b.bossTimer <= 0) {
-                        b.bossMode = 1;
-                        b.bossTimer = 0.45;
-                    }
-                    break;
-                }
-                case 'brood': {
-                    this.moveToward(b, this.core.x, this.core.y, speed, dt);
-                    if (b.bossTimer <= 0) {
-                        b.bossTimer = 3.6;
-                        for (let i = 0; i < 2; i++) {
-                            const a = this.random() * Math.PI * 2;
-                            const child = this.enemyManager.spawn('BOMBER', b.x + Math.cos(a) * (b.radius + 20), b.y + Math.sin(a) * (b.radius + 20));
-                            this.makeElite(child);
-                        }
-                    }
-                    break;
-                }
-                case 'shield': {
-                    this.moveToward(b, this.core.x, this.core.y, speed, dt);
-                    b.shieldAngle += dt * 1.3;
-                    break;
-                }
-                case 'summon': {
-                    // Keep about 330 away from the core and circle around it.
-                    const want = 330;
-                    const radial = dist > want + 20 ? speed : dist < want - 20 ? -speed * 0.8 : 0;
-                    const ux = dx / dist;
-                    const uy = dy / dist;
-                    b.bossAngle += dt;
-                    const tangent = speed * 1.1 * (b.bossMode === 1 ? -1 : 1);
-                    b.x += (ux * radial - uy * tangent) * dt;
-                    b.y += (uy * radial + ux * tangent) * dt;
-                    if (b.bossTimer <= 0) {
-                        b.bossTimer = 3.2;
-                        b.bossMode = b.bossMode === 1 ? 0 : 1;
-                        for (let i = 0; i < 2; i++) {
-                            const a = this.random() * Math.PI * 2;
-                            const m = this.enemyManager.spawn(i === 0 ? 'NORMAL' : 'RUSHER', b.x + Math.cos(a) * (b.radius + 24), b.y + Math.sin(a) * (b.radius + 24));
-                            this.makeElite(m);
-                        }
-                    }
-                    break;
-                }
-                case 'split': {
-                    this.moveToward(b, this.core.x, this.core.y, speed, dt);
-                    break;
-                }
-                case 'blink': {
-                    this.moveToward(b, this.core.x, this.core.y, speed * 0.6, dt);
-                    if (b.bossTimer <= 0) {
-                        b.bossTimer = 3.4;
-                        const a = this.random() * Math.PI * 2;
-                        const nd = Math.max(170, dist - 110);
-                        b.x = this.core.x + Math.cos(a) * nd;
-                        b.y = this.core.y + Math.sin(a) * nd;
-                        b.intangible = 0.7;
-                        for (const wave of this.shockwaves) {
-                            wave.markHit(b.id);
-                        }
-                    }
-                    break;
-                }
-                case 'frost': {
-                    this.moveToward(b, this.core.x, this.core.y, speed, dt);
-                    if (b.bossTimer <= 0) {
-                        b.bossTimer = 5;
-                        // Frost pulse: adds cooldown to the player.
-                        this.cooldownLeft += 0.8;
-                        this.frostPulseFlash = 0.6;
-                        if (!b.frostArmor && b.hp < b.maxHp) {
-                            b.frostArmor = true;
-                        }
-                    }
-                    break;
-                }
-                case 'overload': {
-                    const ratio = b.hp / b.maxHp;
-                    const phase = ratio > 0.66 ? 0 : ratio > 0.33 ? 1 : 2;
-                    if (phase !== b.bossMode && b.bossMode !== 3) {
-                        b.bossMode = phase;
-                        this.announce('过载之核 · 第 ' + (phase + 1) + ' 阶段', 1.4);
-                    }
-                    const ux = dx / dist;
-                    const uy = dy / dist;
-                    if (b.bossMode === 3) {
-                        this.moveToward(b, this.core.x, this.core.y, speed * 6, dt);
-                        if (b.bossTimer <= 0) {
-                            b.bossMode = phase;
-                            b.bossTimer = 2.4;
-                        }
-                        break;
-                    }
-                    if (phase === 0) {
-                        const want = 340;
-                        const radial = dist > want + 20 ? speed : dist < want - 20 ? -speed : 0;
-                        b.bossAngle += dt * 0.8;
-                        const tangent = speed * 1.4;
-                        b.x += (ux * radial - uy * tangent) * dt;
-                        b.y += (uy * radial + ux * tangent) * dt;
-                    }
-                    else if (phase === 1) {
-                        b.bossAngle += dt * 2;
-                        const side = Math.sin(b.bossAngle) * speed * 1.5;
-                        b.x += (ux * speed * 0.8 - uy * side) * dt;
-                        b.y += (uy * speed * 0.8 + ux * side) * dt;
-                    }
-                    else {
-                        this.moveToward(b, this.core.x, this.core.y, speed * 0.5, dt);
-                    }
-                    if (b.bossTimer <= 0) {
-                        if (phase === 0) {
-                            b.bossTimer = 3.5;
-                            for (let i = 0; i < 2; i++) {
-                                const a = this.random() * Math.PI * 2;
-                                this.makeElite(this.enemyManager.spawn('NORMAL', b.x + Math.cos(a) * 80, b.y + Math.sin(a) * 80));
-                            }
-                        }
-                        else if (phase === 1) {
-                            b.bossMode = 3;
-                            b.bossTimer = 0.6;
-                        }
-                        else {
-                            b.bossTimer = 2.6;
-                            const a = this.random() * Math.PI * 2;
-                            const nd = 150 + this.random() * 120;
-                            b.x = this.core.x + Math.cos(a) * nd;
-                            b.y = this.core.y + Math.sin(a) * nd;
-                            for (let i = 0; i < 3; i++) {
-                                const aa = a + (i - 1) * 0.9 + Math.PI;
-                                this.makeElite(this.enemyManager.spawn('BOMBER', b.x + Math.cos(aa) * 80, b.y + Math.sin(aa) * 80));
-                            }
-                        }
-                    }
-                    break;
-                }
-            }
-        }
-    }
-    /** Returns damage after boss defenses. */
-    bossDamageFilter(enemy, amount, source, fullCharge) {
-        if (enemy.boss === 0) {
-            return amount;
-        }
-        if (enemy.intangible > 0) {
-            return 0;
-        }
-        if (enemy.boss === 4 && source === 'shockwave') {
-            // Shield faces shieldAngle; blocks hits coming from that side.
-            const hitAngle = Math.atan2(this.core.y - enemy.y, this.core.x - enemy.x);
-            let diff = Math.abs(((hitAngle - enemy.shieldAngle + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
-            if (diff < Math.PI / 3) {
-                return 0;
-            }
-            void diff;
-        }
-        if (enemy.boss === 8 && enemy.frostArmor) {
-            if (source === 'shockwave' && fullCharge) {
-                enemy.frostArmor = false;
-                return amount;
-            }
-            return Math.floor(amount / 2);
-        }
-        return amount;
     }
     finishRound() {
         this.cancelCharge();
@@ -2110,8 +1595,8 @@ class GameSimulation {
             maxCombo: this.combo.maxCount,
             survivalBonus: bonus,
             coinMultiplier: Math.pow(1.3, this.items.count('bounty_core')),
-            victory: this.victory,
-            floorReached: this.floor,
+            waveReached: this.wave,
+            wavesCleared: this.wavesCleared,
         };
         this.setState('RESULT');
         this.events.emit('gameOver', {
@@ -2270,7 +1755,7 @@ class GameSimulation {
             damage = Math.max(damage, enemy.hp);
         }
         const hpBefore = enemy.hp;
-        this.damageEnemy(enemy, damage, 'shockwave', wave.charge >= 1);
+        this.damageEnemy(enemy, damage, 'shockwave');
         if (this.skin === 'plasma') {
             this.arcToNearest(enemy);
         }
@@ -2335,8 +1820,6 @@ class GameSimulation {
             }
             if (CollisionManager.touchesCore(enemy, this.core.x, this.core.y, this.core.radius)) {
                 enemy.alive = false;
-                if (enemy.boss > 0) {
-                }
                 if (this.items.has('contact_counter')) {
                     this.chain.push({ kind: 'explosion', x: this.core.x, y: this.core.y, radius: 140, damage: 1 });
                 }
@@ -2358,36 +1841,16 @@ class GameSimulation {
                 if (this.core.dead) {
                     return;
                 }
-                if (enemy.boss > 0) {
-                    this.onBossDefeated(enemy);
-                }
             }
         }
     }
-    damageEnemy(enemy, amount, source, fullCharge = false) {
+    damageEnemy(enemy, amount, source) {
         if (!enemy.alive || amount <= 0) {
-            return;
-        }
-        amount = this.bossDamageFilter(enemy, amount, source, fullCharge);
-        if (amount <= 0) {
-            enemy.hitFlash = GameConfig.feedback.hitFlashTime * 0.5;
             return;
         }
         enemy.hp -= amount;
         enemy.hitFlash = GameConfig.feedback.hitFlashTime;
         this.events.emit('enemyHit', { enemy, source, damage: amount });
-        if (enemy.boss === 6 && !enemy.twin && enemy.hp > 0 && enemy.hp <= enemy.maxHp / 2 && !enemy.splitDone) {
-            enemy.splitDone = true;
-            enemy.twin = true;
-            enemy.radius *= 0.72;
-            enemy.maxHp = enemy.hp;
-            const twin = this.enemyManager.spawn('NORMAL', enemy.x + 70, enemy.y);
-            this.initBoss(twin, bossFor(6), true);
-            twin.hp = enemy.hp;
-            twin.maxHp = enemy.hp;
-            enemy.x -= 70;
-            this.announce('双子魔像 分裂！', 1.4);
-        }
         if (enemy.hp <= 0) {
             enemy.alive = false;
             this.deathFx.push({
@@ -2409,25 +1872,18 @@ class GameSimulation {
                 dirX: dx / len,
                 dirY: dy / len,
                 source,
-                boss: enemy.boss > 0,
             });
             const label = this.combo.addKill();
             if (this.items.has('combo_extend')) {
                 this.combo.timeLeft += 0.8 * this.items.count('combo_extend');
             }
-            let points = enemy.boss > 0 || enemy.elite ? this.scoring.addFixed(enemy.scoreValue, this.combo.multiplier) : this.scoring.addKill(enemy.type, source === 'explosion', this.combo.multiplier);
+            let points = this.scoring.addKill(enemy.type, source === 'explosion', this.combo.multiplier);
             const extraScore = Math.round(points * 0.25 * this.items.count('score_boost')) + (source === 'explosion' ? 8 * this.items.count('chain_bounty') : 0);
             if (extraScore > 0) {
                 this.scoring.score += extraScore;
                 points += extraScore;
             }
             this.onKillEffects(enemy, source);
-            if (enemy.boss > 0) {
-                if (enemy.boss === 3) {
-                    this.chain.push({ kind: 'explosion', x: enemy.x, y: enemy.y, radius: 200, damage: 2 });
-                }
-                this.onBossDefeated(enemy);
-            }
             this.spawnParticles(enemy.x, enemy.y, GameConfig.feedback.particlesPerDeath, colorFor(enemy.type));
             this.addShake(GameConfig.feedback.shakeKill);
             this.events.emit('enemyKilled', { type: enemy.type, x: enemy.x, y: enemy.y, source, combo: this.combo.count, points });
@@ -2447,10 +1903,7 @@ class GameSimulation {
                 break;
             }
             processed++;
-            if (event.kind === 'death' && event.boss) {
-                // Boss deaths do not split or explode like armored/bomber enemies.
-            }
-            else if (event.kind === 'death') {
+            if (event.kind === 'death') {
                 if (event.type === 'BOMBER') {
                     let radius = GameConfig.explosion.chainRadius + 40 * this.items.count('blast_radius');
                     if (this.items.has('bomber_expert') && event.source === 'shockwave') {
@@ -2755,10 +2208,6 @@ class GameSimulation {
         const offers = this.items.offer(this.random);
         if (offers.length === 0) {
             this.pendingChoices = 0;
-            if (this.advanceAfterChoice) {
-                this.advanceAfterChoice = false;
-                this.startNextFloor();
-            }
             return;
         }
         this.pendingChoices--;
@@ -2781,10 +2230,6 @@ class GameSimulation {
         this.choiceOffers = [];
         this.events.emit('itemPicked', { item: def, count: this.items.count(def.id) });
         this.setState('RUNNING');
-        if (this.advanceAfterChoice) {
-            this.advanceAfterChoice = false;
-            this.startNextFloor();
-        }
         return true;
     }
     applyInstantItem(id) {
@@ -3183,18 +2628,7 @@ function createEnemy(id, type, x, y, fromSplit = false) {
         stunTime: 0,
         burnTime: 0,
         marked: false,
-        boss: 0,
-        twin: false,
-        elite: false,
         contactDamage: stats.contactDamage,
-        bossTimer: 0,
-        bossMode: 0,
-        bossAngle: 0,
-        shieldAngle: 0,
-        intangible: 0,
-        frostArmor: false,
-        scoreValue: stats.score,
-        splitDone: false,
     };
 }
 /** Resets a pooled enemy for reuse. */
@@ -3216,18 +2650,7 @@ function resetEnemy(enemy, id, type, x, y, fromSplit = false) {
     enemy.stunTime = 0;
     enemy.burnTime = 0;
     enemy.marked = false;
-    enemy.boss = 0;
-    enemy.twin = false;
-    enemy.elite = false;
     enemy.contactDamage = stats.contactDamage;
-    enemy.bossTimer = 0;
-    enemy.bossMode = 0;
-    enemy.bossAngle = 0;
-    enemy.shieldAngle = 0;
-    enemy.intangible = 0;
-    enemy.frostArmor = false;
-    enemy.scoreValue = stats.score;
-    enemy.splitDone = false;
     return enemy;
 }
 
@@ -3435,7 +2858,6 @@ class ScoreSystem {
         this.score += points;
         return points;
     }
-    /** Adds a fixed score (bosses and elite enemies). Returns the points added. */
     addFixed(base, comboMultiplier) {
         const points = Math.round(base * comboMultiplier);
         this.score += points;
@@ -3580,55 +3002,75 @@ exports.ROGUELIKE = ROGUELIKE;
 exports.itemById = itemById;
 exports.RunItems = RunItems;
 };
-__factories["assets/scripts/gameplay/Bosses.js"] = function (module, exports) {
+__factories["assets/scripts/gameplay/Waves.js"] = function (module, exports) {
 /**
- * Floor / wave / boss structure.
- * A run has 9 floors. Each floor has several waves of normal enemies, then a boss fight.
- * The roguelike item choice appears only after the floor boss is defeated (floors 1-8).
- * Defeating the floor 9 boss wins the run.
+ * Endless wave structure.
+ * Waves come one after another; there are no bosses and no floors.
+ * Each later wave spawns enemies a bit more often and contains a few more enemies,
+ * so the difficulty ramps gradually. Enemy speed also grows slowly per wave.
+ * The roguelike item choice appears after every 3 cleared waves.
+ * The run is endless and ends only when the core is destroyed.
  */
-const BOSSES = [
-    { floor: 1, name: '岩甲巨像', behavior: 'slam', hp: 10, speed: 26, radius: 52, contactDamage: 2, score: 150, color: '#C08A5A', accent: '#FFE0B0', look: '棕色六边形巨石，外圈岩板', desc: '缓慢逼近，每隔几秒蓄势后猛冲一段' },
-    { floor: 2, name: '疾风猎手', behavior: 'strafe', hp: 9, speed: 70, radius: 40, contactDamage: 2, score: 180, color: '#4FFFD2', accent: '#E8FFFA', look: '青色细长菱形，带残影', desc: '左右摆动逼近，并周期性快速突进' },
-    { floor: 3, name: '爆裂母体', behavior: 'brood', hp: 12, speed: 30, radius: 56, contactDamage: 2, score: 220, color: '#FF9A3C', accent: '#FFF0A0', look: '橙色圆囊，表面鼓起小爆弹', desc: '定期产下爆炸敌人；死亡时大范围爆炸' },
-    { floor: 4, name: '棱镜守卫', behavior: 'shield', hp: 12, speed: 34, radius: 50, contactDamage: 2, score: 260, color: '#7FB8FF', accent: '#FFFFFF', look: '蓝色菱形晶体，前方有旋转护盾弧', desc: '正面护盾挡住冲击波，需要等护盾转到侧面或用爆炸伤害' },
-    { floor: 5, name: '召唤祭司', behavior: 'summon', hp: 13, speed: 45, radius: 46, contactDamage: 2, score: 300, color: '#C77DFF', accent: '#F3D9FF', look: '紫色三角法阵，周围漂浮光球', desc: '与核心保持距离绕行，不断召唤敌人' },
-    { floor: 6, name: '双子魔像', behavior: 'split', hp: 16, speed: 36, radius: 54, contactDamage: 2, score: 340, color: '#FF6BD6', accent: '#FFD6F3', look: '粉色双瓣魔像', desc: '生命降到一半时分裂成两个较小的魔像，两个都要消灭' },
-    { floor: 7, name: '相位幽影', behavior: 'blink', hp: 14, speed: 40, radius: 44, contactDamage: 2, score: 380, color: '#9AA7FF', accent: '#FFFFFF', look: '半透明蓝紫圆环，旁边有错位虚影', desc: '周期性瞬移到离核心更近的位置，瞬移后短暂无法被击中' },
-    { floor: 8, name: '寒霜巨兽', behavior: 'frost', hp: 18, speed: 30, radius: 60, contactDamage: 2, score: 420, color: '#BDEEFF', accent: '#FFFFFF', look: '冰蓝色大多面体，外覆冰晶甲', desc: '冰甲使受到的伤害减半，满蓄力冲击波可击碎冰甲；周期性释放寒霜脉冲减速冲击波节奏（延长冷却）' },
-    { floor: 9, name: '过载之核', behavior: 'overload', hp: 26, speed: 38, radius: 62, contactDamage: 3, score: 600, color: '#FF4F69', accent: '#FFC857', look: '红色巨型核心，外绕多层过载环', desc: '三个阶段：绕行召唤、螺旋逼近并冲刺、低血量时瞬移并释放爆裂弹' },
-];
-const FLOORS = {
-    count: 9,
-    /** Waves of normal enemies before the boss on each floor. */
-    wavesPerFloor: 3,
-    /** Seconds of break between waves / before boss. */
-    breakTime: 1.6,
-    /** Seconds between enemy spawns inside a wave. */
-    waveSpawnInterval: 0.55,
+const WAVES = {
+    /** Seconds of break before each wave. */
+    breakTime: 1.4,
+    /** A 3-choice item pick after this many cleared waves. */
+    choiceEvery: 3,
+    /** Enemies in wave 1. */
+    baseCount: 5,
+    /** Extra enemies per later wave. */
+    countPerWave: 1,
+    /** Cap on enemies in one wave. */
+    maxCount: 30,
+    /** Seconds between spawns inside wave 1. */
+    startInterval: 0.9,
+    /** Spawn interval shrinks by this factor for each later wave. */
+    intervalDecay: 0.94,
+    /** Fastest spawn interval inside a wave. */
+    minInterval: 0.3,
+    /** Enemy speed grows by this fraction per later wave. */
+    speedPerWave: 0.01,
+    /** Cap on the per-wave speed bonus. */
+    maxSpeedBonus: 0.3,
+    /** Armored enemies first appear in this wave. */
+    armoredFrom: 4,
+    /** Bomber enemies first appear in this wave. */
+    bomberFrom: 7,
 };
-/** Enemies in wave `wave` (1-based) of `floor` (1-based). */
-function waveSize(floor, wave) {
-    return 4 + floor + wave * 2;
+/** Enemies in wave \`wave\` (1-based): 5, 6, 7, ... up to 30. */
+function waveCount(wave) {
+    const w = Math.max(1, Math.floor(wave));
+    return Math.min(WAVES.maxCount, WAVES.baseCount + (w - 1) * WAVES.countPerWave);
 }
-/** Type weights for normal waves on a floor. */
-function waveWeights(floor) {
+/** Seconds between spawns inside wave \`wave\` (1-based): 0.90, 0.85, 0.80, ... down to 0.30. */
+function waveSpawnInterval(wave) {
+    const w = Math.max(1, Math.floor(wave));
+    return Math.max(WAVES.minInterval, WAVES.startInterval * Math.pow(WAVES.intervalDecay, w - 1));
+}
+/** Enemy speed multiplier for wave \`wave\` (1-based): +1% per wave, capped at +30%. */
+function waveSpeedMultiplier(wave) {
+    const w = Math.max(1, Math.floor(wave));
+    return 1 + Math.min(WAVES.maxSpeedBonus, WAVES.speedPerWave * (w - 1));
+}
+/**
+ * Type weights for a wave. Waves 1-3: normal + rusher. Armored from wave 4,
+ * bombers from wave 7. Shares move gradually toward the tougher types.
+ */
+function waveWeights(wave) {
+    const w = Math.max(1, Math.floor(wave));
     return {
-        NORMAL: Math.max(0.3, 0.85 - 0.06 * (floor - 1)),
-        RUSHER: 0.15 + 0.01 * (floor - 1),
-        ARMORED: floor >= 2 ? 0.06 * (floor - 1) : 0,
-        BOMBER: floor >= 3 ? 0.05 * (floor - 2) : 0,
+        NORMAL: Math.max(0.32, 0.85 - 0.04 * (w - 1)),
+        RUSHER: Math.min(0.26, 0.15 + 0.008 * (w - 1)),
+        ARMORED: w >= WAVES.armoredFrom ? Math.min(0.24, 0.06 + 0.015 * (w - WAVES.armoredFrom)) : 0,
+        BOMBER: w >= WAVES.bomberFrom ? Math.min(0.2, 0.05 + 0.012 * (w - WAVES.bomberFrom)) : 0,
     };
 }
-function bossFor(floor) {
-    return BOSSES[Math.max(0, Math.min(BOSSES.length - 1, floor - 1))];
-}
 
-exports.BOSSES = BOSSES;
-exports.FLOORS = FLOORS;
-exports.waveSize = waveSize;
+exports.WAVES = WAVES;
+exports.waveCount = waveCount;
+exports.waveSpawnInterval = waveSpawnInterval;
+exports.waveSpeedMultiplier = waveSpeedMultiplier;
 exports.waveWeights = waveWeights;
-exports.bossFor = bossFor;
 };
 __factories["assets/scripts/systems/ToneSynth.js"] = function (module, exports) {
 class ToneSynth {

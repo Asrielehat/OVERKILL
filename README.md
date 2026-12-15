@@ -78,4 +78,4 @@
 
 ## 肉鸽道具与皮肤机制（0.5.0）
 
-每局每击杀 15 个敌人，战斗暂停，出现 3 个道具，选 1 个，仅本局有效。共 56 个道具，列表见 assets/scripts/gameplay/Items.ts。8 款皮肤各有不同冲击波机制，说明写在 SkinSystem.ts 的 mechanic 字段，卡片上显示 mechanicShort。
+一局是无尽的波次生存，没有 BOSS 和层数。波次一波接一波，越往后每波敌人越多、出现得越频繁。每通过 3 波（第 3、6、9……波），战斗暂停，出现 3 个道具，选 1 个，仅本局有效。核心被摧毁时结束，结算显示到达的波次和通过的波数。波次参数见 assets/scripts/gameplay/Waves.ts。共 56 个道具，列表见 assets/scripts/gameplay/Items.ts。8 款皮肤各有不同冲击波机制，说明写在 SkinSystem.ts 的 mechanic 字段，卡片上显示 mechanicShort。

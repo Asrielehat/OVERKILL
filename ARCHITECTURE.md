@@ -11,6 +11,7 @@
 | core/EventManager.ts | 事件总线，画面用它触发音效和提示文字 |
 | gameplay/GameSimulation.ts | 总控：状态切换、按住/松手/取消、蓄力、冲击波、连锁队列、接触、暂停 |
 | gameplay/PlayerCore.ts | 核心生命 |
+| gameplay/Waves.ts | 无尽波次：每波敌人数、波内生成间隔、速度加成、敌人种类比例、每 3 波一次道具选择 |
 | gameplay/Enemy.ts / EnemyManager.ts | 敌人数据；生成、对象池、移动。间隔、上限、比例由难度系统给出 |
 | gameplay/Shockwave.ts | 按蓄力决定目标半径，等速扩散，记录已命中的敌人 |
 | gameplay/Explosion.ts | 连锁事件和 FIFO 队列 |
