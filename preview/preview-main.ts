@@ -14,6 +14,8 @@ import { SafeStorage } from '../assets/scripts/platform/Storage';
 import { SKINS, SkinDef, SkinSystem } from '../assets/scripts/systems/SkinSystem';
 import { CoinSystem } from '../assets/scripts/systems/CoinSystem';
 import { ChargeVisuals } from '../assets/scripts/ui/ChargeVisuals';
+import { bossFor } from '../assets/scripts/gameplay/Bosses';
+import { Enemy } from '../assets/scripts/gameplay/Enemy';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -111,6 +113,192 @@ function roundRect(x: number, y: number, w: number, h: number, r: number): void 
     ctx.arcTo(x, y + h, x, y, r);
     ctx.arcTo(x, y, x + w, y, r);
     ctx.closePath();
+}
+
+function drawBoss(e: Enemy): void {
+    const def = bossFor(e.boss);
+    const x = e.x;
+    const y = -e.y;
+    const r = e.radius;
+    const flash = e.hitFlash > 0;
+    const main = flash ? '#FFFFFF' : def.color;
+    const t = performance.now() / 1000;
+    ctx.save();
+    ctx.globalAlpha = e.intangible > 0 ? 0.35 : 1;
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = main;
+    ctx.fillStyle = flash ? '#FFFFFF' : rgba(def.color, 0.45);
+    switch (e.boss) {
+        case 1:
+            polygon(x, y, r * 1.18, 6, t * 0.3);
+            ctx.strokeStyle = rgba(def.accent, 0.7);
+            ctx.stroke();
+            polygon(x, y, r, 6, Math.PI / 6);
+            ctx.fillStyle = flash ? '#FFFFFF' : rgba(def.color, 0.7);
+            ctx.fill();
+            ctx.strokeStyle = main;
+            ctx.stroke();
+            if (e.bossMode === 1) {
+                circle(x, y, r * (1.3 + 0.1 * Math.sin(t * 30)));
+                ctx.strokeStyle = C.danger;
+                ctx.stroke();
+            }
+            break;
+        case 2:
+            ctx.save();
+            ctx.translate(-Math.cos(e.bossAngle) * 14, 0);
+            polygon(x, y, r * 1.2, 4, Math.PI / 4);
+            ctx.strokeStyle = rgba(def.color, 0.3);
+            ctx.stroke();
+            ctx.restore();
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.scale(0.7, 1.35);
+            polygon(0, 0, r, 4, Math.PI / 4);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+            break;
+        case 3:
+            circle(x, y, r);
+            ctx.fill();
+            ctx.stroke();
+            for (let i = 0; i < 5; i++) {
+                const a = t * 0.8 + (i * Math.PI * 2) / 5;
+                circle(x + Math.cos(a) * r * 0.62, y + Math.sin(a) * r * 0.62, r * 0.17);
+                ctx.fillStyle = def.accent;
+                ctx.fill();
+            }
+            circle(x, y, r * 0.3 + Math.sin(t * 5) * 3);
+            ctx.fillStyle = C.danger;
+            ctx.fill();
+            break;
+        case 4:
+            polygon(x, y, r, 4, Math.PI / 4);
+            ctx.fill();
+            ctx.stroke();
+            polygon(x, y, r * 0.5, 4, Math.PI / 4 + t);
+            ctx.strokeStyle = def.accent;
+            ctx.stroke();
+            ctx.lineWidth = 9;
+            ctx.strokeStyle = rgba('#BFE0FF', 0.9);
+            ctx.beginPath();
+            ctx.arc(x, -(-y), r + 14, -e.shieldAngle - Math.PI / 3, -e.shieldAngle + Math.PI / 3);
+            ctx.stroke();
+            break;
+        case 5:
+            polygon(x, y, r, 3, -Math.PI / 2 + Math.sin(t) * 0.1);
+            ctx.fill();
+            ctx.stroke();
+            circle(x, y, r * 1.35);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = rgba(def.accent, 0.6);
+            ctx.stroke();
+            for (let i = 0; i < 3; i++) {
+                const a = t * 1.6 + (i * Math.PI * 2) / 3;
+                circle(x + Math.cos(a) * r * 1.35, y + Math.sin(a) * r * 1.35, 7);
+                ctx.fillStyle = def.accent;
+                ctx.fill();
+            }
+            break;
+        case 6:
+            for (const s of [-1, 1]) {
+                circle(x + s * r * 0.42, y, r * 0.72);
+                ctx.fillStyle = flash ? '#FFFFFF' : rgba(def.color, 0.55);
+                ctx.fill();
+                ctx.strokeStyle = main;
+                ctx.stroke();
+            }
+            break;
+        case 7:
+            circle(x + 16, y - 10, r);
+            ctx.strokeStyle = rgba(def.color, 0.3);
+            ctx.stroke();
+            circle(x, y, r);
+            ctx.fillStyle = flash ? '#FFFFFF' : rgba(def.color, 0.3);
+            ctx.fill();
+            ctx.strokeStyle = main;
+            ctx.stroke();
+            circle(x, y, r * 0.45);
+            ctx.fillStyle = def.accent;
+            ctx.fill();
+            break;
+        case 8:
+            polygon(x, y, r, 8, Math.PI / 8);
+            ctx.fill();
+            ctx.stroke();
+            if (e.frostArmor) {
+                for (let i = 0; i < 8; i++) {
+                    const a = (i * Math.PI) / 4;
+                    polygon(x + Math.cos(a) * r * 1.05, y + Math.sin(a) * r * 1.05, r * 0.22, 3, a);
+                    ctx.fillStyle = rgba('#FFFFFF', 0.85);
+                    ctx.fill();
+                }
+            }
+            polygon(x, y, r * 0.45, 6, t * 0.5);
+            ctx.strokeStyle = def.accent;
+            ctx.stroke();
+            break;
+        default:
+            for (let i = 0; i < 3; i++) {
+                circle(x, y, r + 10 + i * 9);
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = rgba(i % 2 ? def.accent : def.color, 0.7);
+                ctx.beginPath();
+                const a0 = t * (i % 2 ? -1.2 : 1.5) + i;
+                ctx.arc(x, y, r + 10 + i * 9, a0, a0 + Math.PI * 1.3);
+                ctx.stroke();
+            }
+            circle(x, y, r);
+            ctx.fillStyle = flash ? '#FFFFFF' : rgba(def.color, 0.6);
+            ctx.fill();
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = main;
+            ctx.stroke();
+            circle(x, y, r * 0.4);
+            ctx.fillStyle = def.accent;
+            ctx.fill();
+            break;
+    }
+    ctx.restore();
+}
+
+function drawEliteRing(e: Enemy): void {
+    circle(e.x, -e.y, e.radius + 6);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = rgba('#FFC857', 0.9);
+    ctx.setLineDash([6, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+}
+
+function drawStageHud(): void {
+    if (sim.state !== 'RUNNING' && sim.state !== 'PAUSED' && sim.state !== 'CHOICE') return;
+    text(sim.stageLabel, 0, viewH / 2 - 170, 24, sim.stage === 'boss' ? C.danger : rgba(C.text, 0.85));
+    const bosses = sim.bosses;
+    if (sim.stage === 'boss' && bosses.length > 0) {
+        const def = bossFor(sim.floor);
+        const hp = bosses.reduce((a, b) => a + b.hp, 0);
+        const max = bosses.reduce((a, b) => a + b.maxHp, 0);
+        const w = 420;
+        const y = viewH / 2 - 205;
+        roundRect(-w / 2, -y - 9, w, 18, 9);
+        ctx.fillStyle = 'rgba(20, 30, 52, 0.9)';
+        ctx.fill();
+        roundRect(-w / 2, -y - 9, Math.max(18, w * (hp / max)), 18, 9);
+        ctx.fillStyle = def.color;
+        ctx.fill();
+        text(hp + ' / ' + max, 0, y, 16, '#0B1020');
+    }
+    if (sim.bannerTime > 0 && sim.state !== 'CHOICE') {
+        ctx.globalAlpha = Math.min(1, sim.bannerTime / 0.4);
+        text(sim.banner, 0, 300, 44, sim.banner.indexOf('BOSS') >= 0 ? C.danger : C.energy);
+        ctx.globalAlpha = 1;
+    }
+    if (sim.frostPulseFlash > 0) {
+        ctx.fillStyle = rgba('#BDEEFF', 0.18 * (sim.frostPulseFlash / 0.6));
+        ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
+    }
 }
 
 function drawEnemy(type: EnemyType, x: number, y: number, radius: number, hp: number, maxHp: number, flash: boolean): void {
@@ -512,7 +700,7 @@ function drawChoiceScreen(): void {
     ctx.fillStyle = 'rgba(5, 7, 15, 0.72)';
     ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
     text('选择一个道具', 0, 400, 48, C.text);
-    text('本局有效 · 战斗已暂停', 0, 345, 24, rgba(C.text, 0.75));
+    text('击败第 ' + sim.floor + ' 层 BOSS · 选择后进入第 ' + (sim.floor + 1) + ' 层', 0, 345, 24, rgba(C.text, 0.75));
     sim.choiceOffers.forEach((item, i) => {
         const r = choiceCardRect(i);
         const rc = rarityColor(item.rarity);
@@ -618,7 +806,10 @@ function draw(): void {
             ctx.stroke();
         }
         for (const e of sim.enemies) {
-            if (e.alive) drawEnemy(e.type, e.x, -e.y, e.radius, e.hp, e.maxHp, e.hitFlash > 0);
+            if (!e.alive) continue;
+            if (e.boss > 0) { drawBoss(e); continue; }
+            drawEnemy(e.type, e.x, -e.y, e.radius, e.hp, e.maxHp, e.hitFlash > 0);
+            if (e.elite) drawEliteRing(e);
         }
         drawReleaseFx();
         for (const wave of sim.shockwaves) {
@@ -660,7 +851,7 @@ function draw(): void {
         text('HP ' + sim.core.hp + ' / ' + sim.core.maxHp, -280, top - 70, 30, sim.core.hp <= 1 ? C.danger : C.text);
         if (sim.combo.count >= 2) text(sim.combo.count + ' 连击', 0, top - 130, 32, C.combo);
         if (comboTextTime > 0) text(comboText, 0, 230, 52, C.combo);
-        if (phaseTextTime > 0) text(phaseText, 0, -230, 36, sim.difficulty.overload ? C.danger : C.energy);
+        drawStageHud();
     }
 
     if (sim.state === 'PAUSED' || sim.state === 'RESULT') {
@@ -680,7 +871,8 @@ function draw(): void {
     }
     if (sim.state === 'RESULT' && sim.lastResult) {
         const r = sim.lastResult;
-        text('核心被摧毁', 0, 260, 52, C.danger);
+        text(r.victory ? '通关！九层全部击破' : '核心被摧毁', 0, 260, r.victory ? 46 : 52, r.victory ? C.coin : C.danger);
+        text('到达第 ' + r.floorReached + ' 层 · 击败 BOSS ' + sim.bossesDefeated + ' 个', 0, 210, 24, C.text);
         text(String(r.score), 0, 160, 80, C.text);
         text((r.isNewBest ? '新纪录！ ' : '') + '最高分 ' + r.bestScore, 0, 90, 30, r.isNewBest ? C.coin : C.text);
         text('生存时间 ' + r.survivalTime.toFixed(1) + ' 秒', 0, 20, 30, C.text);

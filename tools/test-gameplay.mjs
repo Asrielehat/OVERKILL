@@ -222,6 +222,7 @@ check('config: core HP 3', GameConfig.core.hp === 3);
 {
     const sim = new GameSimulation();
     sim.startRound();
+    sim.core.hp = 1e6; // survive long enough to reach later floors where armored and bomber appear
     const seen = new Set();
     for (let i = 0; i < 60 * 150; i++) {
         if (sim.state !== 'RUNNING') sim.startRound(); // keep playing so late phases are reached
@@ -598,25 +599,36 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     check('items: names unique', new Set(ITEMS.map((i) => i.name)).size === ITEMS.length);
     check('items: descriptions unique', new Set(ITEMS.map((i) => i.desc)).size === ITEMS.length);
 
-    const killN = (sim, n) => {
-        for (let i = 0; i < n; i++) {
-            const e = sim.debugSpawn('NORMAL', 80 + i, 0);
-            sim.damageEnemy ? null : null;
-            e.hp = 1;
+    const killBoss = (sim) => {
+        for (const b of sim.bosses) {
+            b.intangible = 0;
+            b.frostArmor = false;
+            b.hp = 1;
+            b.splitDone = true;
         }
         sim.press();
-        sim.update(0.06);
+        for (let f = 0; f < 200 && sim.chargeRatio < 1; f++) sim.update(STEP);
         sim.release();
-        for (let f = 0; f < 90 && sim.state === 'RUNNING'; f++) sim.update(STEP);
+        for (let f = 0; f < 120 && sim.state === 'RUNNING'; f++) sim.update(STEP);
     };
     const sim = new GameSimulation(() => 0.5);
     sim.startRound();
-    killN(sim, ROGUELIKE.killsPerChoice - 1);
-    check('roguelike: no choice before ' + ROGUELIKE.killsPerChoice + ' kills', sim.state === 'RUNNING', sim.state);
-    killN(sim, 1);
-    // offer may be delayed until chain resolves at end of frame
-    for (let f = 0; f < 5 && sim.state !== 'CHOICE'; f++) sim.update(STEP);
-    check('roguelike: choice appears after ' + ROGUELIKE.killsPerChoice + ' kills', sim.state === 'CHOICE', sim.state);
+    sim.core.hp = 1e6;
+    // Kill many normal enemies: no choice any more.
+    for (let k = 0; k < 6; k++) {
+        for (let i = 0; i < 6; i++) sim.debugSpawn('NORMAL', 60 + i * 12, 0).hp = 1;
+        sim.press();
+        sim.update(0.06);
+        sim.release();
+        for (let f = 0; f < 90; f++) { sim.update(STEP); if (sim.cooldownLeft <= 0 && !sim.charging) break; }
+        for (let f = 0; f < 80; f++) sim.update(STEP);
+    }
+    check('roguelike: kills alone no longer trigger a choice', sim.state === 'RUNNING' && sim.items.picks === 0, sim.state + ' kills ' + sim.killsThisRun);
+    check('floors: run starts on floor 1 wave 1 area', sim.floor === 1);
+    sim.debugStartBoss(1);
+    check('floors: debug boss starts boss stage', sim.stage === 'boss' && sim.bosses.length === 1 && sim.bosses[0].boss === 1);
+    killBoss(sim);
+    check('roguelike: choice appears after defeating the floor boss', sim.state === 'CHOICE', sim.state);
     check('roguelike: offers 3 distinct items', sim.choiceOffers.length === 3 && new Set(sim.choiceOffers.map((i) => i.id)).size === 3);
     const screens = new Screens();
     const picks = screens.buttons('CHOICE', true);
@@ -630,6 +642,7 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     check('roguelike: cannot charge while choosing', !sim.charging);
     const chosen = sim.choiceOffers[1];
     check('roguelike: pick resumes battle', sim.chooseItem(1) && sim.state === 'RUNNING');
+    check('floors: picking after a boss advances to the next floor', sim.floor === 2 && sim.wave === 1, 'floor ' + sim.floor);
     check('roguelike: picked item is owned', sim.items.count(chosen.id) >= 1);
     sim.startRound();
     check('roguelike: items reset at next round', sim.items.count(chosen.id) === 0);
@@ -733,6 +746,78 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     check('skin blackhole: expanding wave pulls enemies inward', bhY0 - bh.e.y > bhY0 - def.e.y + 5, 'bh moved ' + (bhY0 - bh.e.y) + ' default ' + (bhY0 - def.e.y));
 }
 
-//rmSync(out, { recursive: true, force: true });
+//// ---- Floors, waves and bosses ----
+{
+    const { BOSSES, FLOORS } = require(join(out, 'gameplay', 'Bosses.js'));
+    check('floors: 9 floors', FLOORS.count === 9 && BOSSES.length === 9);
+    check('bosses: 9 distinct names, behaviors and looks', new Set(BOSSES.map((b) => b.name)).size === 9 && new Set(BOSSES.map((b) => b.behavior)).size === 9 && new Set(BOSSES.map((b) => b.look)).size === 9);
+    const sim = new GameSimulation(() => 0.4);
+    sim.startRound();
+    sim.core.hp = 1e6;
+    const wavesSeen = new Set();
+    let bossSeen = false;
+    let choiceAfterBoss = false;
+    let eliteSeen = false;
+    let eliteStronger = true;
+    for (let f = 0; f < 60 * 600 && sim.floor === 1; f++) {
+        if (sim.state === 'CHOICE') { choiceAfterBoss = bossSeen; sim.chooseItem(0); continue; }
+        sim.update(STEP);
+        if (sim.stage === 'wave') wavesSeen.add(sim.wave);
+        if (sim.stage === 'boss') bossSeen = true;
+        for (const e of sim.enemies) {
+            if (e.elite) {
+                eliteSeen = true;
+                if (!(e.maxHp >= GameConfig.enemies[e.type].hp + 1 && e.contactDamage >= 2)) eliteStronger = false;
+            }
+        }
+        // clear enemies with direct damage except keep flow natural: kill all non-boss? kill everything
+        if (f % 20 === 0) {
+            for (const e of sim.enemies.slice()) if (e.alive && e.boss === 0) { e.intangible = 0; e.frostArmor = false; e.splitDone = true; e.hp = 0; e.alive = false; }
+        }
+        if (sim.cooldownLeft <= 0 && !sim.charging && sim.state === 'RUNNING') sim.press();
+        if (sim.charging && sim.chargeRatio >= 1) sim.release();
+    }
+    check('floors: floor 1 has 3 waves then a boss', wavesSeen.has(1) && wavesSeen.has(2) && wavesSeen.has(3) && bossSeen, [...wavesSeen].join(','));
+    check('floors: boss fight spawns stronger elite enemies', eliteSeen && eliteStronger);
+    check('floors: defeating floor 1 boss leads to floor 2', sim.floor === 2, 'floor ' + sim.floor);
+    void choiceAfterBoss;
+
+    // Each boss can be spawned and has its stats.
+    for (let fl = 1; fl <= 9; fl++) {
+        const s = new GameSimulation(() => 0.5);
+        s.startRound();
+        s.debugStartBoss(fl);
+        const b = s.bosses[0];
+        check('boss ' + fl + ' ' + BOSSES[fl - 1].name + ' spawns with its own HP', !!b && b.boss === fl && b.maxHp === BOSSES[fl - 1].hp);
+    }
+    const win = new GameSimulation(() => 0.5);
+    win.startRound();
+    win.debugStartBoss(9);
+    const fb = win.bosses[0];
+    fb.hp = 0; fb.alive = false;
+    // trigger defeat through damage path
+    win.debugStartBoss(9);
+    const fb2 = win.bosses[0];
+    fb2.hp = 1;
+    win.press();
+    for (let f = 0; f < 200 && win.chargeRatio < 1; f++) win.update(STEP);
+    win.release();
+    for (let f = 0; f < 150 && win.state === 'RUNNING'; f++) win.update(STEP);
+    check('floors: defeating the floor 9 boss wins the run', win.state === 'RESULT' && win.lastResult && win.lastResult.victory === true, win.state);
+
+    const six = new GameSimulation(() => 0.5);
+    six.startRound();
+    six.debugStartBoss(6);
+    const sb = six.bosses[0];
+    sb.hp = Math.ceil(sb.maxHp / 2) + 1;
+    // damage via debug: use shockwave
+    six.press();
+    for (let f = 0; f < 300 && six.chargeRatio < 1; f++) six.update(STEP);
+    six.release();
+    for (let f = 0; f < 120; f++) six.update(STEP);
+    check('boss 6 双子魔像 splits into two at half HP', six.bosses.length === 2, 'bosses ' + six.bosses.length + ' hp ' + sb.hp);
+}
+
+rmSync(out, { recursive: true, force: true });
 console.log(passed + ' passed, ' + failed + ' failed');
 if (failed) process.exitCode = 1;

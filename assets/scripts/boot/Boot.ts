@@ -27,6 +27,8 @@ import { KeyValueStorage, SafeStorage } from '../platform/Storage';
 import { SKINS, SkinDef, SkinSystem } from '../systems/SkinSystem';
 import { CoinSystem } from '../systems/CoinSystem';
 import { ChargeVisuals } from '../ui/ChargeVisuals';
+import { bossFor } from '../gameplay/Bosses';
+import { Enemy } from '../gameplay/Enemy';
 
 const { ccclass } = _decorator;
 
@@ -320,6 +322,7 @@ export class Boot extends Component {
         if (sim.state === 'SKINS') {
             this.drawSkinScreen(this.overlay);
         }
+        this.drawStageHud(this.overlay);
 
         if (sim.flash > 0) {
             this.overlay.fillColor = hex(sim.flashColor, Math.round(70 * (sim.flash / GameConfig.feedback.flashTime)));
@@ -428,7 +431,17 @@ export class Boot extends Component {
 
         for (const enemy of sim.enemies) {
             if (enemy.alive) {
+                if (enemy.boss > 0) {
+                    this.drawBoss(g, enemy);
+                    continue;
+                }
                 this.drawEnemy(g, enemy.type, enemy.x, enemy.y, enemy.radius, enemy.hp, enemy.maxHp, enemy.hitFlash > 0);
+                if (enemy.elite) {
+                    g.lineWidth = 2.5;
+                    g.strokeColor = hex('#FFC857', 230);
+                    g.circle(enemy.x, enemy.y, enemy.radius + 6);
+                    g.stroke();
+                }
             }
         }
 
@@ -831,6 +844,193 @@ export class Boot extends Component {
         }
     }
 
+    private drawBoss(g: Graphics, e: Enemy): void {
+        const def = bossFor(e.boss);
+        const x = e.x;
+        const y = e.y;
+        const r = e.radius;
+        const flash = e.hitFlash > 0;
+        const main = flash ? WHITE : hex(def.color);
+        const t = this.time;
+        const body = flash ? WHITE : hex(def.color, 150);
+        g.lineWidth = 4;
+        switch (e.boss) {
+            case 1:
+                g.strokeColor = hex(def.accent, 180);
+                this.polygon(g, x, y, r * 1.18, 6, t * 0.3);
+                g.stroke();
+                g.fillColor = flash ? WHITE : hex(def.color, 200);
+                g.strokeColor = main;
+                this.polygon(g, x, y, r, 6, Math.PI / 6);
+                g.fill();
+                this.polygon(g, x, y, r, 6, Math.PI / 6);
+                g.stroke();
+                if (e.bossMode === 1) {
+                    g.strokeColor = DANGER;
+                    g.circle(x, y, r * (1.3 + 0.1 * Math.sin(t * 30)));
+                    g.stroke();
+                }
+                break;
+            case 2:
+                g.strokeColor = hex(def.color, 80);
+                this.polygon(g, x - Math.cos(e.bossAngle) * 14, y, r * 1.2, 4, Math.PI / 4);
+                g.stroke();
+                g.fillColor = body;
+                g.strokeColor = main;
+                this.scaledDiamond(g, x, y, r, 0.7, 1.35);
+                g.fill();
+                this.scaledDiamond(g, x, y, r, 0.7, 1.35);
+                g.stroke();
+                break;
+            case 3:
+                g.fillColor = body;
+                g.strokeColor = main;
+                g.circle(x, y, r);
+                g.fill();
+                g.circle(x, y, r);
+                g.stroke();
+                g.fillColor = hex(def.accent);
+                for (let i = 0; i < 5; i++) {
+                    const a = t * 0.8 + (i * Math.PI * 2) / 5;
+                    g.circle(x + Math.cos(a) * r * 0.62, y + Math.sin(a) * r * 0.62, r * 0.17);
+                    g.fill();
+                }
+                g.fillColor = DANGER;
+                g.circle(x, y, r * 0.3 + Math.sin(t * 5) * 3);
+                g.fill();
+                break;
+            case 4:
+                g.fillColor = body;
+                g.strokeColor = main;
+                this.polygon(g, x, y, r, 4, Math.PI / 4);
+                g.fill();
+                this.polygon(g, x, y, r, 4, Math.PI / 4);
+                g.stroke();
+                g.strokeColor = hex(def.accent);
+                this.polygon(g, x, y, r * 0.5, 4, Math.PI / 4 + t);
+                g.stroke();
+                g.lineWidth = 9;
+                g.strokeColor = hex('#BFE0FF', 230);
+                g.arc(x, y, r + 14, e.shieldAngle - Math.PI / 3, e.shieldAngle + Math.PI / 3, false);
+                g.stroke();
+                break;
+            case 5:
+                g.fillColor = body;
+                g.strokeColor = main;
+                this.polygon(g, x, y, r, 3, -Math.PI / 2 + Math.sin(t) * 0.1);
+                g.fill();
+                this.polygon(g, x, y, r, 3, -Math.PI / 2 + Math.sin(t) * 0.1);
+                g.stroke();
+                g.lineWidth = 2;
+                g.strokeColor = hex(def.accent, 150);
+                g.circle(x, y, r * 1.35);
+                g.stroke();
+                g.fillColor = hex(def.accent);
+                for (let i = 0; i < 3; i++) {
+                    const a = t * 1.6 + (i * Math.PI * 2) / 3;
+                    g.circle(x + Math.cos(a) * r * 1.35, y + Math.sin(a) * r * 1.35, 7);
+                    g.fill();
+                }
+                break;
+            case 6:
+                for (const s of [-1, 1]) {
+                    g.fillColor = flash ? WHITE : hex(def.color, 140);
+                    g.strokeColor = main;
+                    g.circle(x + s * r * 0.42, y, r * 0.72);
+                    g.fill();
+                    g.circle(x + s * r * 0.42, y, r * 0.72);
+                    g.stroke();
+                }
+                break;
+            case 7:
+                g.strokeColor = hex(def.color, 80);
+                g.circle(x + 16, y + 10, r);
+                g.stroke();
+                g.fillColor = flash ? WHITE : hex(def.color, 80);
+                g.strokeColor = main;
+                g.circle(x, y, r);
+                g.fill();
+                g.circle(x, y, r);
+                g.stroke();
+                g.fillColor = hex(def.accent);
+                g.circle(x, y, r * 0.45);
+                g.fill();
+                break;
+            case 8:
+                g.fillColor = body;
+                g.strokeColor = main;
+                this.polygon(g, x, y, r, 8, Math.PI / 8);
+                g.fill();
+                this.polygon(g, x, y, r, 8, Math.PI / 8);
+                g.stroke();
+                if (e.frostArmor) {
+                    g.fillColor = hex('#FFFFFF', 215);
+                    for (let i = 0; i < 8; i++) {
+                        const a = (i * Math.PI) / 4;
+                        this.polygon(g, x + Math.cos(a) * r * 1.05, y + Math.sin(a) * r * 1.05, r * 0.22, 3, a);
+                        g.fill();
+                    }
+                }
+                g.strokeColor = hex(def.accent);
+                this.polygon(g, x, y, r * 0.45, 6, t * 0.5);
+                g.stroke();
+                break;
+            default:
+                for (let i = 0; i < 3; i++) {
+                    g.lineWidth = 3;
+                    g.strokeColor = hex(i % 2 ? def.accent : def.color, 180);
+                    const a0 = t * (i % 2 ? -1.2 : 1.5) + i;
+                    g.arc(x, y, r + 10 + i * 9, a0, a0 + Math.PI * 1.3, false);
+                    g.stroke();
+                }
+                g.fillColor = flash ? WHITE : hex(def.color, 160);
+                g.strokeColor = main;
+                g.lineWidth = 4;
+                g.circle(x, y, r);
+                g.fill();
+                g.circle(x, y, r);
+                g.stroke();
+                g.fillColor = hex(def.accent);
+                g.circle(x, y, r * 0.4);
+                g.fill();
+                break;
+        }
+    }
+
+    private scaledDiamond(g: Graphics, x: number, y: number, r: number, sx: number, sy: number): void {
+        g.moveTo(x, y + r * sy);
+        g.lineTo(x + r * sx, y);
+        g.lineTo(x, y - r * sy);
+        g.lineTo(x - r * sx, y);
+        g.close();
+    }
+
+    private drawStageHud(g: Graphics): void {
+        const sim = this.sim;
+        if (sim.state !== 'RUNNING' && sim.state !== 'PAUSED' && sim.state !== 'CHOICE') {
+            return;
+        }
+        const bosses = sim.bosses;
+        if (sim.stage === 'boss' && bosses.length > 0) {
+            const def = bossFor(sim.floor);
+            const hp = bosses.reduce((a, b) => a + b.hp, 0);
+            const max = bosses.reduce((a, b) => a + b.maxHp, 0);
+            const w = 420;
+            const y = this.halfHeight - 205;
+            g.fillColor = new Color(20, 30, 52, 230);
+            this.roundRect(g, -w / 2, y - 9, w, 18, 9);
+            g.fill();
+            g.fillColor = hex(def.color);
+            this.roundRect(g, -w / 2, y - 9, Math.max(18, w * (hp / max)), 18, 9);
+            g.fill();
+        }
+        if (sim.frostPulseFlash > 0) {
+            g.fillColor = hex('#BDEEFF', Math.round(46 * (sim.frostPulseFlash / 0.6)));
+            g.rect(-this.drawnWidth / 2, -this.drawnHeight / 2, this.drawnWidth, this.drawnHeight);
+            g.fill();
+        }
+    }
+
     private polygon(g: Graphics, x: number, y: number, radius: number, sides: number, rotation: number): void {
         for (let i = 0; i < sides; i++) {
             const a = rotation + (Math.PI * 2 * i) / sides;
@@ -899,9 +1099,16 @@ export class Boot extends Component {
             const label = ComboSystem.labelFor(combo);
             void label;
             put('comboText', this.comboTextTime > 0 ? this.comboText : '', 0, 230, 52, COMBO);
-            put('phase', this.phaseTextTime > 0 ? this.phaseText : '', 0, -230, 36, sim.difficulty.overload ? DANGER : ENERGY);
+            put('stage', sim.stageLabel, 0, top - 170, 24, sim.stage === 'boss' ? DANGER : hex(C.text, 215));
+            const bosses = sim.bosses;
+            const showBar = sim.stage === 'boss' && bosses.length > 0;
+            const bhp = bosses.reduce((a, b) => a + b.hp, 0);
+            const bmax = bosses.reduce((a, b) => a + b.maxHp, 0);
+            put('bossHp', showBar ? bhp + ' / ' + bmax : '', 0, top - 205, 16, hex('#0B1020'));
+            const bannerOn = sim.bannerTime > 0 && sim.state !== 'CHOICE';
+            put('banner', bannerOn ? sim.banner : '', 0, 300, 44, sim.banner.indexOf('BOSS') >= 0 ? DANGER : ENERGY);
         } else {
-            for (const k of ['score', 'hp', 'combo', 'playHint', 'charge', 'comboText', 'phase']) {
+            for (const k of ['score', 'hp', 'combo', 'playHint', 'charge', 'comboText', 'phase', 'stage', 'bossHp', 'banner']) {
                 put(k, '', 0, 0, 26, TEXT);
             }
         }
@@ -910,12 +1117,13 @@ export class Boot extends Component {
             put('panelTitle', this.screens.confirmRestart ? '重新开始本局？' : '已暂停', 0, this.screens.confirmRestart ? 80 : 150, 48, TEXT);
         } else if (sim.state === 'RESULT' && sim.lastResult) {
             const r = sim.lastResult;
-            put('panelTitle', '核心被摧毁', 0, 260, 52, DANGER);
+            put('panelTitle', r.victory ? '通关！九层全部击破' : '核心被摧毁', 0, 260, r.victory ? 46 : 52, r.victory ? hex(C.coin) : DANGER);
             put('resultScore', String(r.score), 0, 160, 80, TEXT);
             put('resultBest', (r.isNewBest ? '新纪录！ ' : '') + '最高分 ' + r.bestScore, 0, 90, 30, r.isNewBest ? hex(C.coin) : TEXT);
             put('resultTime', '生存时间 ' + r.survivalTime.toFixed(1) + ' 秒', 0, 20, 30, TEXT);
             put('resultCombo', '最高连击 ' + r.maxCombo, 0, -30, 30, COMBO);
-            put('resultBonus', '含生存奖励 ' + r.survivalBonus, 0, -72, 24, TEXT);
+            put('resultBonus', '到达第 ' + r.floorReached + ' 层 · 击败 BOSS ' + sim.bossesDefeated + ' 个', 0, 210, 24, TEXT);
+            put('resultSurvival', '含生存奖励 ' + r.survivalBonus, 0, -72, 24, TEXT);
             const reward = CoinSystem.reward(r.score, r.survivalTime);
             put('resultCoins', '金币 +' + this.lastCoinsEarned + '（基础 ' + reward.base + ' + 分数 ' + reward.scorePart + ' + 生存 ' + reward.survivalPart + '）', 0, -110, 24, hex(C.coin));
             put('resultCoinTotal', '金币 ' + this.save.data.totalCoins, 0, -146, 26, hex(C.coin));
@@ -923,7 +1131,7 @@ export class Boot extends Component {
             put('panelTitle', '', 0, 150, 48, TEXT);
         }
         if (sim.state !== 'RESULT') {
-            for (const k of ['resultScore', 'resultBest', 'resultTime', 'resultCombo', 'resultBonus', 'resultCoins', 'resultCoinTotal']) {
+            for (const k of ['resultScore', 'resultBest', 'resultTime', 'resultCombo', 'resultBonus', 'resultSurvival', 'resultCoins', 'resultCoinTotal']) {
                 put(k, '', 0, 0, 26, TEXT);
             }
         }

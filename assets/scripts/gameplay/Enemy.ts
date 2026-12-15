@@ -25,6 +25,24 @@ export interface Enemy {
     burnTime: number;
     /** Marked by 死亡标记: next damage +1. */
     marked: boolean;
+    /** Boss id 1-9, 0 for normal enemies. */
+    boss: number;
+    /** Boss spawned as a split twin (floor 6). */
+    twin: boolean;
+    /** Stronger enemy spawned during a boss fight. */
+    elite: boolean;
+    contactDamage: number;
+    /** Generic timers/state used by boss behaviors. */
+    bossTimer: number;
+    bossMode: number;
+    bossAngle: number;
+    /** Shield arc facing angle (floor 4) / intangible time (floor 7). */
+    shieldAngle: number;
+    intangible: number;
+    /** Frost armor active (floor 8). */
+    frostArmor: boolean;
+    scoreValue: number;
+    splitDone: boolean;
 }
 
 export function createEnemy(id: number, type: EnemyType, x: number, y: number, fromSplit = false): Enemy {
@@ -46,6 +64,18 @@ export function createEnemy(id: number, type: EnemyType, x: number, y: number, f
         stunTime: 0,
         burnTime: 0,
         marked: false,
+        boss: 0,
+        twin: false,
+        elite: false,
+        contactDamage: stats.contactDamage,
+        bossTimer: 0,
+        bossMode: 0,
+        bossAngle: 0,
+        shieldAngle: 0,
+        intangible: 0,
+        frostArmor: false,
+        scoreValue: stats.score,
+        splitDone: false,
     };
 }
 
@@ -68,5 +98,17 @@ export function resetEnemy(enemy: Enemy, id: number, type: EnemyType, x: number,
     enemy.stunTime = 0;
     enemy.burnTime = 0;
     enemy.marked = false;
+    enemy.boss = 0;
+    enemy.twin = false;
+    enemy.elite = false;
+    enemy.contactDamage = stats.contactDamage;
+    enemy.bossTimer = 0;
+    enemy.bossMode = 0;
+    enemy.bossAngle = 0;
+    enemy.shieldAngle = 0;
+    enemy.intangible = 0;
+    enemy.frostArmor = false;
+    enemy.scoreValue = stats.score;
+    enemy.splitDone = false;
     return enemy;
 }

@@ -1,7 +1,7 @@
 import { EnemyType } from '../core/GameConfig';
 
 export type ChainEvent =
-    | { kind: 'death'; type: EnemyType; x: number; y: number; dirX: number; dirY: number; source?: string }
+    | { kind: 'death'; type: EnemyType; x: number; y: number; dirX: number; dirY: number; source?: string; boss?: boolean }
     | { kind: 'explosion'; x: number; y: number; radius: number; damage: number }
     | { kind: 'split'; x: number; y: number; dirX: number; dirY: number };
 

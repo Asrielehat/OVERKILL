@@ -18,6 +18,13 @@ export class ScoreSystem {
         return points;
     }
 
+    /** Adds a fixed score (bosses and elite enemies). Returns the points added. */
+    addFixed(base: number, comboMultiplier: number): number {
+        const points = Math.round(base * comboMultiplier);
+        this.score += points;
+        return points;
+    }
+
     addSurvivalBonus(survivalTime: number): number {
         this.survivalBonus = Math.floor(Math.max(0, survivalTime)) * GameConfig.score.survivalPerSecond;
         this.score += this.survivalBonus;
