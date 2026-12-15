@@ -12,7 +12,7 @@ import { DifficultySystem, DifficultySnapshot } from '../systems/DifficultySyste
 import { ScoreSystem } from '../systems/ScoreSystem';
 import { ItemDef, ItemId, RunItems } from './Items';
 import { SkinId } from '../systems/SkinSystem';
-import { WAVES, paceChance, waveCount, waveSpawnInterval, waveSpeedMultiplier, waveWeights } from './Waves';
+import { HIDDEN, WAVES, hiddenSpawnInterval, hiddenTimeLimit, isHiddenCheckpoint, paceChance, waveCount, waveSpawnInterval, waveSpeedMultiplier, waveWeights } from './Waves';
 
 export type DamageSource = 'shockwave' | 'explosion' | 'effect';
 
@@ -35,6 +35,8 @@ export interface GameEvents extends Record<string, unknown> {
     choiceOffer: { items: ItemDef[] };
     waveStart: { wave: number };
     waveCleared: { wave: number };
+    hiddenRoomStart: { wave: number };
+    hiddenRoomEnd: { wave: number };
     itemPicked: { item: ItemDef; count: number };
     stateChange: { state: GameState };
 }
@@ -113,7 +115,18 @@ export class GameSimulation {
     wave = 1;
     /** Waves fully cleared this run. */
     wavesCleared = 0;
-    stage: 'break' | 'wave' = 'break';
+    stage: 'break' | 'wave' | 'hidden' = 'break';
+    /** Hidden room: seconds of spawning left. */
+    hiddenTimeLeft = 0;
+    private hiddenSpawnTimer = 0;
+    /** Wave whose checkpoint opened the current hidden room. */
+    hiddenFromWave = 0;
+    /** Set when a checkpoint is passed in time; the room opens after any pending item choice. */
+    private hiddenPending = false;
+    /** Hidden rooms entered this run. */
+    hiddenRoomsEntered = 0;
+    /** Hidden rooms survived (finished while the core was alive) this run. */
+    hiddenRoomsCleared = 0;
     private breakTimer = 0;
     private waveToSpawn = 0;
     private waveSpawnTimer = 0;
@@ -279,6 +292,12 @@ export class GameSimulation {
         this.wavesCleared = 0;
         this.stage = 'break';
         this.breakTimer = WAVES.breakTime;
+        this.hiddenTimeLeft = 0;
+        this.hiddenSpawnTimer = 0;
+        this.hiddenFromWave = 0;
+        this.hiddenPending = false;
+        this.hiddenRoomsEntered = 0;
+        this.hiddenRoomsCleared = 0;
         this.waveToSpawn = 0;
         this.waveSpawnTimer = 0;
         this.banner = '第 1 波';
@@ -480,7 +499,14 @@ export class GameSimulation {
 
     /** Short HUD label, e.g. "第 3 波". */
     get stageLabel(): string {
+        if (this.stage === 'hidden') {
+            return '隐藏房 · 剩余 ' + Math.ceil(this.hiddenTimeLeft) + ' 秒';
+        }
         return '第 ' + this.wave + ' 波';
+    }
+
+    get inHiddenRoom(): boolean {
+        return this.stage === 'hidden';
     }
 
     /** Enemies still to spawn in the current wave. */
@@ -492,7 +518,18 @@ export class GameSimulation {
         if (this.bannerTime > 0) {
             this.bannerTime = Math.max(0, this.bannerTime - dt);
         }
+        if (this.stage === 'hidden') {
+            this.hiddenTimeLeft = Math.max(0, this.hiddenTimeLeft - dt);
+            if (this.hiddenTimeLeft <= 0) {
+                this.endHiddenRoom();
+            }
+            return;
+        }
         if (this.stage !== 'break') {
+            return;
+        }
+        if (this.hiddenPending) {
+            this.startHiddenRoom();
             return;
         }
         this.breakTimer -= dt;
@@ -507,6 +544,10 @@ export class GameSimulation {
     }
 
     private updateStageSpawning(dt: number): void {
+        if (this.stage === 'hidden') {
+            this.updateHiddenSpawning(dt);
+            return;
+        }
         if (this.stage !== 'wave' || this.waveToSpawn <= 0) {
             return;
         }
@@ -551,6 +592,9 @@ export class GameSimulation {
             this.wave++;
             this.stage = 'break';
             this.breakTimer = WAVES.breakTime;
+            if (isHiddenCheckpoint(cleared) && this.survivalTime <= hiddenTimeLimit(cleared)) {
+                this.hiddenPending = true;
+            }
             if (this.wavesCleared % WAVES.choiceEvery === 0) {
                 this.pendingChoices++;
                 this.announce('第 ' + cleared + ' 波通过 · 选择道具', 1.2);
@@ -558,6 +602,66 @@ export class GameSimulation {
                 this.announce('第 ' + cleared + ' 波通过', 1.0);
             }
         }
+    }
+
+    private startHiddenRoom(): void {
+        this.hiddenPending = false;
+        this.hiddenFromWave = this.wavesCleared;
+        this.stage = 'hidden';
+        this.hiddenTimeLeft = HIDDEN.duration;
+        this.hiddenSpawnTimer = 0.3;
+        this.hiddenRoomsEntered++;
+        this.announce('隐藏房开启！', 2.0);
+        this.events.emit('hiddenRoomStart', { wave: this.hiddenFromWave });
+    }
+
+    /** Continuous, faster spawns while the hidden room timer runs. No enemy count limit. */
+    private updateHiddenSpawning(dt: number): void {
+        if (this.hiddenTimeLeft <= 0) {
+            return;
+        }
+        const sparse = Math.pow(1.15, this.items.count('sparse_assault'));
+        const interval = hiddenSpawnInterval(this.hiddenFromWave) * sparse;
+        this.hiddenSpawnTimer -= dt;
+        let guard = 0;
+        while (this.hiddenSpawnTimer <= 0 && guard < 4) {
+            guard++;
+            this.hiddenSpawnTimer += interval;
+            const spawned = this.enemyManager.spawnAtEdge(this.halfWidth, this.halfHeight, waveWeights(this.hiddenFromWave));
+            this.assignWavePace(spawned);
+        }
+        if (this.hiddenSpawnTimer <= 0) {
+            this.hiddenSpawnTimer = interval;
+        }
+    }
+
+    /** The room ends: remaining enemies stay, the player gets one bonus item choice, then normal waves continue. */
+    private endHiddenRoom(): void {
+        this.hiddenRoomsCleared++;
+        this.pendingChoices++;
+        this.stage = 'break';
+        this.breakTimer = WAVES.breakTime;
+        this.announce('隐藏房结束 · 奖励道具选择', 1.8);
+        this.events.emit('hiddenRoomEnd', { wave: this.hiddenFromWave });
+    }
+
+    /** Debug/test helper: open the hidden room as if the checkpoint after cleared wave was passed in time. */
+    debugStartHiddenRoom(clearedWave = 6): void {
+        if (this.state !== 'RUNNING' && this.state !== 'CHOICE') {
+            this.startRound();
+        }
+        this.choiceOffers = [];
+        this.pendingChoices = 0;
+        for (const e of this.enemyManager.enemies) {
+            e.alive = false;
+        }
+        this.enemyManager.collectDead();
+        const c = Math.max(HIDDEN.every, Math.floor(clearedWave / HIDDEN.every) * HIDDEN.every);
+        this.wavesCleared = c;
+        this.wave = c + 1;
+        this.waveToSpawn = 0;
+        this.setState('RUNNING');
+        this.startHiddenRoom();
     }
 
     /** Debug/test helper: jump to the start of a wave. */

@@ -828,7 +828,7 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     const avg = (w) => { const l = intervals.get(w) || []; return l.length ? l.reduce((a, b) => a + b, 0) / l.length : NaN; };
     check('waves: later waves spawn more often than early waves', avg(8) < avg(2) && avg(4) < avg(1), [1, 2, 4, 8].map((w) => w + ':' + avg(w).toFixed(2)).join(' '));
     if (sim.state === 'CHOICE') choiceAt.push(sim.wavesCleared);
-    check('waves: choices at 3, 6 and 9 cleared waves', choiceAt.join(',') === '3,6,9', choiceAt.join(','));
+    check('waves: choices at 3, 6 and 9 cleared waves, plus the hidden room bonus after wave 6', choiceAt.join(',') === '3,6,6,9', choiceAt.join(','));
 
     // HUD label and result.
     const hud = new GameSimulation(() => 0.5);
@@ -901,6 +901,82 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     }
     check('types: wave 14 area spawns several enemy types', types.size >= 4, [...types].join(','));
     check('pace: later waves contain paced enemies', paced > 0, paced + '/' + total);
+}
+
+//// ---- Hidden room ----
+{
+    const { HIDDEN, hiddenTimeLimit, hiddenSpawnInterval, isHiddenCheckpoint, waveSpawnInterval } = require(join(out, 'gameplay', 'Waves.js'));
+    check('hidden: checkpoints are waves 6, 12, 18', isHiddenCheckpoint(6) && isHiddenCheckpoint(12) && isHiddenCheckpoint(18) && !isHiddenCheckpoint(3) && !isHiddenCheckpoint(7));
+    check('hidden: time limits 90, 180, 270 s', hiddenTimeLimit(6) === 90 && hiddenTimeLimit(12) === 180 && hiddenTimeLimit(18) === 270);
+    check('hidden: duration 20 s', HIDDEN.duration === 20);
+    check('hidden: spawn interval is half the normal interval of the checkpoint wave', Math.abs(hiddenSpawnInterval(6) - waveSpawnInterval(6) * 0.5) < 1e-9 && hiddenSpawnInterval(60) >= HIDDEN.minInterval);
+
+    // Play through waves, killing everything, with an optional time offset.
+    const play = (sim, untilCleared, beforeFrame) => {
+        const events = [];
+        for (let f = 0; f < 60 * 1200 && sim.wavesCleared < untilCleared; f++) {
+            if (sim.state === 'CHOICE') { events.push('choice@' + sim.wavesCleared + (sim.stage === 'hidden' ? 'h' : '')); sim.chooseItem(0); continue; }
+            if (beforeFrame) beforeFrame(sim);
+            const wasHidden = sim.stage === 'hidden';
+            sim.update(STEP);
+            if (!wasHidden && sim.stage === 'hidden') events.push('hidden@' + sim.wavesCleared);
+            for (const e of sim.enemies.slice()) if (e.alive) { e.hp = 0; e.alive = false; }
+        }
+        return events;
+    };
+
+    // Fast player: clears wave 6 well within 90 s.
+    const fast = new GameSimulation(() => 0.4);
+    fast.startRound();
+    fast.core.hp = 1e6;
+    const evFast = play(fast, 7);
+    check('hidden: fast player enters the hidden room after clearing wave 6', evFast.includes('hidden@6'), evFast.join(' '));
+
+    // Slow player: push run time past the limit before wave 6 is cleared.
+    const slow = new GameSimulation(() => 0.4);
+    slow.startRound();
+    slow.core.hp = 1e6;
+    const evSlow = play(slow, 7, (s) => { if (s.wavesCleared >= 4) s.survivalTime += 0.5; });
+    check('hidden: slow player does not enter the hidden room', !evSlow.some((e) => e.startsWith('hidden')), evSlow.join(' ') + ' t ' + slow.survivalTime.toFixed(1));
+
+    // Hidden room behaviour via debug entry.
+    const h = new GameSimulation(() => 0.4);
+    h.startRound();
+    h.core.hp = 1e6;
+    h.debugStartHiddenRoom(6);
+    check('hidden: debug entry opens the room', h.inHiddenRoom && h.stageLabel.indexOf('隐藏房') === 0, h.stageLabel);
+    let spawned = 0;
+    const ids = new Set();
+    let choicesDuring = 0;
+    const t0 = h.survivalTime;
+    let ended = false;
+    for (let f = 0; f < 60 * 30 && !ended; f++) {
+        if (h.state === 'CHOICE') { choicesDuring++; break; }
+        h.update(STEP);
+        for (const e of h.enemies) if (e.alive && !ids.has(e.id)) { ids.add(e.id); spawned++; }
+        // keep killing so the core is safe, but the room keeps spawning
+        for (const e of h.enemies.slice()) if (e.alive) { e.hp = 0; e.alive = false; }
+        if (!h.inHiddenRoom) ended = true;
+    }
+    const dur = h.survivalTime - t0;
+    check('hidden: room lasts about 20 s', dur >= 19.5 && dur <= 21, 'dur ' + dur.toFixed(2));
+    const expected = HIDDEN.duration / hiddenSpawnInterval(6);
+    check('hidden: enemies keep coming continuously (about duration / interval spawns)', spawned >= expected * 0.8 && spawned <= expected * 1.2, 'spawned ' + spawned + ' expected ' + expected.toFixed(1));
+    check('hidden: room ends into a break before the next normal wave', h.stage === 'break' && h.wave === 7, h.stage + ' wave ' + h.wave);
+    for (let f = 0; f < 5 && h.state !== 'CHOICE'; f++) h.update(STEP);
+    check('hidden: surviving the room gives a bonus item choice', h.state === 'CHOICE' && h.choiceOffers.length === 3, h.state);
+    h.chooseItem(0);
+    let sawWave7 = false;
+    for (let f = 0; f < 60 * 5; f++) { h.update(STEP); if (h.stage === 'wave' && h.wave === 7) sawWave7 = true; if (h.state === 'CHOICE') h.chooseItem(0); }
+    check('hidden: normal waves continue with wave 7', sawWave7);
+    check('hidden: counters', h.hiddenRoomsEntered === 1 && h.hiddenRoomsCleared === 1);
+
+    // Later checkpoint: wave 12 also opens if still ahead of pace, and a missed earlier one does not block it.
+    const later = new GameSimulation(() => 0.4);
+    later.startRound();
+    later.core.hp = 1e6;
+    const evLater = play(later, 13, (s) => { if (s.wavesCleared >= 4 && s.wavesCleared < 6 && s.survivalTime < 100) s.survivalTime = 100; });
+    check('hidden: missing wave 6 checkpoint, wave 12 checkpoint can still open the room', !evLater.includes('hidden@6') && evLater.includes('hidden@12'), evLater.join(' '));
 }
 
 rmSync(out, { recursive: true, force: true });

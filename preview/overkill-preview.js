@@ -125,10 +125,10 @@ function roundRect(x, y, w, h, r) {
 function drawStageHud() {
     if (sim.state !== 'RUNNING' && sim.state !== 'PAUSED' && sim.state !== 'CHOICE')
         return;
-    text(sim.stageLabel, 0, viewH / 2 - 170, 24, rgba(C.text, 0.85));
+    text(sim.stageLabel, 0, viewH / 2 - 170, 24, sim.inHiddenRoom ? '#D9A8FF' : rgba(C.text, 0.85));
     if (sim.bannerTime > 0 && sim.state !== 'CHOICE') {
         ctx.globalAlpha = Math.min(1, sim.bannerTime / 0.4);
-        text(sim.banner, 0, 300, 44, C.energy);
+        text(sim.banner, 0, 300, 44, sim.banner.indexOf('隐藏房') >= 0 ? '#D9A8FF' : C.energy);
         ctx.globalAlpha = 1;
     }
 }
@@ -650,6 +650,14 @@ function draw() {
     ctx.translate(viewW / 2, viewH / 2);
     ctx.fillStyle = C.background;
     ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
+    if (sim.inHiddenRoom && sim.state !== 'HOME') {
+        // Hidden room look: violet background with a pulsing border.
+        ctx.fillStyle = '#1B0F33';
+        ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
+        ctx.lineWidth = 10;
+        ctx.strokeStyle = rgba('#C77DFF', 0.45 + 0.25 * Math.sin(performance.now() / 250));
+        ctx.strokeRect(-viewW / 2 + 5, -viewH / 2 + 5, viewW - 10, viewH - 10);
+    }
     const shakeX = sim.shake > 0 ? (Math.random() * 2 - 1) * sim.shake : 0;
     const shakeY = sim.shake > 0 ? (Math.random() * 2 - 1) * sim.shake : 0;
     ctx.save();
@@ -1200,7 +1208,7 @@ const { Shockwave } = __require("assets/scripts/gameplay/Shockwave.js");
 const { DifficultySystem } = __require("assets/scripts/systems/DifficultySystem.js");
 const { ScoreSystem } = __require("assets/scripts/systems/ScoreSystem.js");
 const { RunItems } = __require("assets/scripts/gameplay/Items.js");
-const { WAVES, paceChance, waveCount, waveSpawnInterval, waveSpeedMultiplier, waveWeights } = __require("assets/scripts/gameplay/Waves.js");
+const { HIDDEN, WAVES, hiddenSpawnInterval, hiddenTimeLimit, isHiddenCheckpoint, paceChance, waveCount, waveSpawnInterval, waveSpeedMultiplier, waveWeights } = __require("assets/scripts/gameplay/Waves.js");
 /**
  * Engine-independent rules: core, enemies, hold-to-charge / release-to-fire
  * shockwave, explosions, splits, chain queue, HP, score, combo, difficulty,
@@ -1242,6 +1250,17 @@ class GameSimulation {
         /** Waves fully cleared this run. */
         this.wavesCleared = 0;
         this.stage = 'break';
+        /** Hidden room: seconds of spawning left. */
+        this.hiddenTimeLeft = 0;
+        this.hiddenSpawnTimer = 0;
+        /** Wave whose checkpoint opened the current hidden room. */
+        this.hiddenFromWave = 0;
+        /** Set when a checkpoint is passed in time; the room opens after any pending item choice. */
+        this.hiddenPending = false;
+        /** Hidden rooms entered this run. */
+        this.hiddenRoomsEntered = 0;
+        /** Hidden rooms survived (finished while the core was alive) this run. */
+        this.hiddenRoomsCleared = 0;
         this.breakTimer = 0;
         this.waveToSpawn = 0;
         this.waveSpawnTimer = 0;
@@ -1385,6 +1404,12 @@ class GameSimulation {
         this.wavesCleared = 0;
         this.stage = 'break';
         this.breakTimer = WAVES.breakTime;
+        this.hiddenTimeLeft = 0;
+        this.hiddenSpawnTimer = 0;
+        this.hiddenFromWave = 0;
+        this.hiddenPending = false;
+        this.hiddenRoomsEntered = 0;
+        this.hiddenRoomsCleared = 0;
         this.waveToSpawn = 0;
         this.waveSpawnTimer = 0;
         this.banner = '第 1 波';
@@ -1567,7 +1592,13 @@ class GameSimulation {
     }
     /** Short HUD label, e.g. "第 3 波". */
     get stageLabel() {
+        if (this.stage === 'hidden') {
+            return '隐藏房 · 剩余 ' + Math.ceil(this.hiddenTimeLeft) + ' 秒';
+        }
         return '第 ' + this.wave + ' 波';
+    }
+    get inHiddenRoom() {
+        return this.stage === 'hidden';
     }
     /** Enemies still to spawn in the current wave. */
     get enemiesLeftToSpawn() {
@@ -1577,7 +1608,18 @@ class GameSimulation {
         if (this.bannerTime > 0) {
             this.bannerTime = Math.max(0, this.bannerTime - dt);
         }
+        if (this.stage === 'hidden') {
+            this.hiddenTimeLeft = Math.max(0, this.hiddenTimeLeft - dt);
+            if (this.hiddenTimeLeft <= 0) {
+                this.endHiddenRoom();
+            }
+            return;
+        }
         if (this.stage !== 'break') {
+            return;
+        }
+        if (this.hiddenPending) {
+            this.startHiddenRoom();
             return;
         }
         this.breakTimer -= dt;
@@ -1591,6 +1633,10 @@ class GameSimulation {
         this.events.emit('waveStart', { wave: this.wave });
     }
     updateStageSpawning(dt) {
+        if (this.stage === 'hidden') {
+            this.updateHiddenSpawning(dt);
+            return;
+        }
         if (this.stage !== 'wave' || this.waveToSpawn <= 0) {
             return;
         }
@@ -1634,6 +1680,9 @@ class GameSimulation {
             this.wave++;
             this.stage = 'break';
             this.breakTimer = WAVES.breakTime;
+            if (isHiddenCheckpoint(cleared) && this.survivalTime <= hiddenTimeLimit(cleared)) {
+                this.hiddenPending = true;
+            }
             if (this.wavesCleared % WAVES.choiceEvery === 0) {
                 this.pendingChoices++;
                 this.announce('第 ' + cleared + ' 波通过 · 选择道具', 1.2);
@@ -1642,6 +1691,62 @@ class GameSimulation {
                 this.announce('第 ' + cleared + ' 波通过', 1.0);
             }
         }
+    }
+    startHiddenRoom() {
+        this.hiddenPending = false;
+        this.hiddenFromWave = this.wavesCleared;
+        this.stage = 'hidden';
+        this.hiddenTimeLeft = HIDDEN.duration;
+        this.hiddenSpawnTimer = 0.3;
+        this.hiddenRoomsEntered++;
+        this.announce('隐藏房开启！', 2.0);
+        this.events.emit('hiddenRoomStart', { wave: this.hiddenFromWave });
+    }
+    /** Continuous, faster spawns while the hidden room timer runs. No enemy count limit. */
+    updateHiddenSpawning(dt) {
+        if (this.hiddenTimeLeft <= 0) {
+            return;
+        }
+        const sparse = Math.pow(1.15, this.items.count('sparse_assault'));
+        const interval = hiddenSpawnInterval(this.hiddenFromWave) * sparse;
+        this.hiddenSpawnTimer -= dt;
+        let guard = 0;
+        while (this.hiddenSpawnTimer <= 0 && guard < 4) {
+            guard++;
+            this.hiddenSpawnTimer += interval;
+            const spawned = this.enemyManager.spawnAtEdge(this.halfWidth, this.halfHeight, waveWeights(this.hiddenFromWave));
+            this.assignWavePace(spawned);
+        }
+        if (this.hiddenSpawnTimer <= 0) {
+            this.hiddenSpawnTimer = interval;
+        }
+    }
+    /** The room ends: remaining enemies stay, the player gets one bonus item choice, then normal waves continue. */
+    endHiddenRoom() {
+        this.hiddenRoomsCleared++;
+        this.pendingChoices++;
+        this.stage = 'break';
+        this.breakTimer = WAVES.breakTime;
+        this.announce('隐藏房结束 · 奖励道具选择', 1.8);
+        this.events.emit('hiddenRoomEnd', { wave: this.hiddenFromWave });
+    }
+    /** Debug/test helper: open the hidden room as if the checkpoint after cleared wave was passed in time. */
+    debugStartHiddenRoom(clearedWave = 6) {
+        if (this.state !== 'RUNNING' && this.state !== 'CHOICE') {
+            this.startRound();
+        }
+        this.choiceOffers = [];
+        this.pendingChoices = 0;
+        for (const e of this.enemyManager.enemies) {
+            e.alive = false;
+        }
+        this.enemyManager.collectDead();
+        const c = Math.max(HIDDEN.every, Math.floor(clearedWave / HIDDEN.every) * HIDDEN.every);
+        this.wavesCleared = c;
+        this.wave = c + 1;
+        this.waveToSpawn = 0;
+        this.setState('RUNNING');
+        this.startHiddenRoom();
     }
     /** Debug/test helper: jump to the start of a wave. */
     debugStartWave(wave) {
@@ -3229,6 +3334,38 @@ function waveWeights(wave) {
         BRUTE: w >= WAVES.bruteFrom ? Math.min(0.12, 0.04 + 0.008 * (w - WAVES.bruteFrom)) : 0,
     };
 }
+/**
+ * Hidden room (隐藏房).
+ * Checkpoints are cleared waves 6, 12, 18, ... If a checkpoint wave is cleared within its time limit
+ * (measured by run time since the round started), the hidden room opens after that wave.
+ * Each checkpoint can open the room at most once; missing one does not block later ones.
+ */
+const HIDDEN = {
+    /** Checkpoints every this many cleared waves. */
+    every: 6,
+    /** Time limit for the first checkpoint (wave 6), seconds. */
+    firstLimit: 90,
+    /** Extra seconds of time limit per later checkpoint. */
+    limitStep: 90,
+    /** How long enemies keep spawning in the hidden room, seconds. */
+    duration: 20,
+    /** Hidden room spawn interval = normal interval of the checkpoint wave times this. */
+    intervalFactor: 0.5,
+    /** Fastest hidden room spawn interval, seconds. */
+    minInterval: 0.12,
+};
+/** True if clearing this wave is a hidden-room checkpoint (6, 12, 18, ...). */
+function isHiddenCheckpoint(clearedWave) {
+    return clearedWave > 0 && clearedWave % HIDDEN.every === 0;
+}
+/** Time limit in seconds for the checkpoint at cleared wave 6, 12, 18, ...: 90, 180, 270, ... */
+function hiddenTimeLimit(clearedWave) {
+    return HIDDEN.firstLimit + HIDDEN.limitStep * (clearedWave / HIDDEN.every - 1);
+}
+/** Seconds between spawns inside the hidden room opened after cleared wave. */
+function hiddenSpawnInterval(clearedWave) {
+    return Math.max(HIDDEN.minInterval, waveSpawnInterval(clearedWave) * HIDDEN.intervalFactor);
+}
 
 exports.WAVES = WAVES;
 exports.waveCount = waveCount;
@@ -3236,6 +3373,10 @@ exports.waveSpawnInterval = waveSpawnInterval;
 exports.waveSpeedMultiplier = waveSpeedMultiplier;
 exports.paceChance = paceChance;
 exports.waveWeights = waveWeights;
+exports.HIDDEN = HIDDEN;
+exports.isHiddenCheckpoint = isHiddenCheckpoint;
+exports.hiddenTimeLimit = hiddenTimeLimit;
+exports.hiddenSpawnInterval = hiddenSpawnInterval;
 };
 __factories["assets/scripts/systems/ToneSynth.js"] = function (module, exports) {
 class ToneSynth {

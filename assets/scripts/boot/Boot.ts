@@ -304,6 +304,17 @@ export class Boot extends Component {
         this.background.fillColor = BACKGROUND;
         this.background.rect(-width / 2, -height / 2, width, height);
         this.background.fill();
+        if (this.sim.inHiddenRoom && this.sim.state !== 'HOME') {
+            // Hidden room look: violet background with a pulsing border.
+            const bg = this.background;
+            bg.fillColor = hex('#1B0F33');
+            bg.rect(-width / 2, -height / 2, width, height);
+            bg.fill();
+            bg.lineWidth = 10;
+            bg.strokeColor = hex('#C77DFF', Math.round(255 * (0.45 + 0.25 * Math.sin(this.time * 4))));
+            bg.rect(-width / 2 + 5, -height / 2 + 5, width - 10, height - 10);
+            bg.stroke();
+        }
     }
 
     private draw(): void {
@@ -974,7 +985,7 @@ export class Boot extends Component {
             const label = ComboSystem.labelFor(combo);
             void label;
             put('comboText', this.comboTextTime > 0 ? this.comboText : '', 0, 230, 52, COMBO);
-            put('stage', sim.stageLabel, 0, top - 170, 24, hex(C.text, 215));
+            put('stage', sim.stageLabel, 0, top - 170, 24, sim.inHiddenRoom ? hex('#D9A8FF') : hex(C.text, 215));
             const bannerOn = sim.bannerTime > 0 && sim.state !== 'CHOICE';
             put('banner', bannerOn ? sim.banner : '', 0, 300, 44, ENERGY);
         } else {
