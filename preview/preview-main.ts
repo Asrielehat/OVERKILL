@@ -1,14 +1,20 @@
 /**
- * Browser preview renderer for stage 1.
- * It drives the same GameSimulation used by the Cocos project and only draws.
+ * Browser preview renderer for stages 1-2.
+ * Drives the same GameSimulation and Screens layout as the Cocos project.
+ * Control: press and hold to charge, release to fire.
  * Built into preview/overkill-preview.js by tools/build-preview.mjs.
  */
 import { EnemyType, GameConfig } from '../assets/scripts/core/GameConfig';
+import { ComboSystem } from '../assets/scripts/gameplay/ComboSystem';
 import { GameSimulation } from '../assets/scripts/gameplay/GameSimulation';
+import { ToneSynth } from '../assets/scripts/systems/ToneSynth';
+import { ButtonId, Screens } from '../assets/scripts/ui/Screens';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 const sim = new GameSimulation();
+const screens = new Screens();
+const audio = new ToneSynth();
 
 const C = GameConfig.colors;
 const ENEMY_COLORS: Record<EnemyType, string> = {
@@ -19,16 +25,20 @@ const ENEMY_COLORS: Record<EnemyType, string> = {
 };
 
 let scale = 1;
-let viewW = GameConfig.design.width;
-let viewH = GameConfig.design.height;
+let viewW: number = GameConfig.design.width;
+let viewH: number = GameConfig.design.height;
 let time = 0;
+let pointerTarget: ButtonId | 'play' | null = null;
+let activePointer: number | null = null;
+let comboText = '';
+let comboTextTime = 0;
+let phaseText = '';
+let phaseTextTime = 0;
 
 function resize(): void {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const availW = window.innerWidth;
     const availH = window.innerHeight;
-    // fitWidth: the design width fills the window width, unless that would
-    // crop the design height; then fit the height instead (letterbox sides).
     scale = availW / GameConfig.design.width;
     if (availH / scale < GameConfig.design.height) {
         scale = availH / GameConfig.design.height;
@@ -41,6 +51,15 @@ function resize(): void {
     canvas.height = Math.round(availH * dpr);
     ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
     sim.setBounds(viewW / 2, viewH / 2);
+}
+
+/** Screen pixel -> design units, origin center, y up. */
+function toLocal(e: PointerEvent): { x: number; y: number } {
+    const rect = canvas.getBoundingClientRect();
+    return {
+        x: (e.clientX - rect.left) / scale - viewW / 2,
+        y: viewH / 2 - (e.clientY - rect.top) / scale,
+    };
 }
 
 function rgba(hex: string, alpha: number): string {
@@ -63,6 +82,16 @@ function polygon(x: number, y: number, radius: number, sides: number, rotation: 
 function circle(x: number, y: number, r: number): void {
     ctx.beginPath();
     ctx.arc(x, y, Math.max(0, r), 0, Math.PI * 2);
+}
+
+function roundRect(x: number, y: number, w: number, h: number, r: number): void {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
 }
 
 function drawEnemy(type: EnemyType, x: number, y: number, radius: number, hp: number, maxHp: number, flash: boolean): void {
@@ -110,29 +139,50 @@ function drawEnemy(type: EnemyType, x: number, y: number, radius: number, hp: nu
 
 function drawCore(): void {
     const core = sim.core;
-    const pulse = 1 + Math.sin(time * 3) * 0.05;
-    const dead = sim.state === 'GAME_OVER';
+    const pulseSpeed = sim.charging ? 3 + 10 * sim.chargeRatio : 3;
+    const pulse = 1 + Math.sin(time * pulseSpeed) * (sim.charging ? 0.05 + 0.05 * sim.chargeRatio : 0.05);
+    const dead = sim.state === 'RESULT';
     const base = core.hurtTime > 0 ? C.danger : C.energy;
     const ringRadius = core.radius + 22;
+    const running = sim.state === 'RUNNING' || sim.state === 'PAUSED';
 
     ctx.lineWidth = 5;
     circle(0, 0, ringRadius);
     ctx.strokeStyle = rgba(C.energy, 0.2);
     ctx.stroke();
-    const ready = 1 - sim.cooldownRatio;
-    if (sim.state === 'RUNNING' && ready > 0) {
-        ctx.beginPath();
-        // Canvas y axis points down, so mirror the Cocos arc.
-        ctx.arc(0, 0, ringRadius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ready, false);
-        ctx.lineWidth = 5;
-        ctx.strokeStyle = sim.rejectFlash > 0 ? C.danger : C.energy;
-        ctx.stroke();
+    if (running) {
+        if (sim.charging) {
+            ctx.beginPath();
+            ctx.arc(0, 0, ringRadius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.001, sim.chargeRatio), false);
+            ctx.lineWidth = 7;
+            ctx.strokeStyle = sim.chargeRatio >= 1 ? '#FFFFFF' : C.energy;
+            ctx.stroke();
+            ctx.lineWidth = 2;
+            circle(0, 0, sim.chargeRadius);
+            ctx.strokeStyle = rgba(C.energy, 0.43);
+            ctx.stroke();
+        } else {
+            const ready = 1 - sim.cooldownRatio;
+            if (ready > 0) {
+                ctx.beginPath();
+                ctx.arc(0, 0, ringRadius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ready, false);
+                ctx.lineWidth = 5;
+                ctx.strokeStyle = sim.rejectFlash > 0 ? C.danger : rgba(C.energy, sim.cooldownLeft > 0 ? 0.6 : 1);
+                ctx.stroke();
+            }
+        }
     }
 
     ctx.lineWidth = 2;
     circle(0, 0, (core.radius + 10) * pulse);
     ctx.strokeStyle = rgba(base, 0.47);
     ctx.stroke();
+
+    if (sim.charging) {
+        circle(0, 0, core.radius * (0.35 + 0.6 * sim.chargeRatio));
+        ctx.fillStyle = rgba(C.energy, 0.6);
+        ctx.fill();
+    }
 
     circle(0, 0, core.radius * pulse);
     ctx.fillStyle = rgba(base, dead ? 0.16 : 0.35);
@@ -146,13 +196,25 @@ function drawCore(): void {
     ctx.fill();
 }
 
-function text(value: string, y: number, size: number, color: string): void {
+function text(value: string, x: number, y: number, size: number, color: string): void {
     if (!value) return;
     ctx.fillStyle = color;
     ctx.font = size + 'px system-ui, "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(value, 0, y);
+    ctx.fillText(value, x, -y);
+}
+
+function drawButtons(): void {
+    for (const b of screens.buttons(sim.state, audio.enabled)) {
+        roundRect(b.x - b.w / 2, -b.y - b.h / 2, b.w, b.h, 16);
+        ctx.fillStyle = b.id === 'start' || b.id === 'again' || b.id === 'resume' ? rgba(C.energy, 0.2) : 'rgba(20, 30, 52, 0.86)';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = b.id === 'restart' && screens.confirmRestart ? C.danger : C.energy;
+        ctx.stroke();
+        text(b.label, b.x, b.y, b.icon ? 30 : 34, C.text);
+    }
 }
 
 function draw(): void {
@@ -162,66 +224,213 @@ function draw(): void {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.restore();
 
+    const top = viewH / 2;
     ctx.save();
     ctx.translate(viewW / 2, viewH / 2);
     ctx.fillStyle = C.background;
     ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
 
-    ctx.lineWidth = 1;
-    circle(0, 0, GameConfig.shockwave.maxRadius);
-    ctx.strokeStyle = rgba(C.energy, 0.11);
-    ctx.stroke();
+    const shakeX = sim.shake > 0 ? (Math.random() * 2 - 1) * sim.shake : 0;
+    const shakeY = sim.shake > 0 ? (Math.random() * 2 - 1) * sim.shake : 0;
+    ctx.save();
+    ctx.translate(shakeX, shakeY);
 
-    for (const fx of sim.deathFx) {
-        const t = fx.age / fx.life;
-        ctx.lineWidth = 3;
-        circle(fx.x, -fx.y, fx.radius * (1 + t * 1.2));
-        ctx.strokeStyle = rgba(ENEMY_COLORS[fx.type], 0.86 * (1 - t));
+    if (sim.state !== 'HOME') {
+        ctx.lineWidth = 1;
+        circle(0, 0, GameConfig.shockwave.maxRadius);
+        ctx.strokeStyle = rgba(C.energy, 0.11);
         ctx.stroke();
-    }
 
-    for (const fx of sim.explosionFx) {
-        const t = fx.age / fx.life;
-        const radius = fx.radius * (0.35 + 0.65 * t);
-        circle(fx.x, -fx.y, radius);
-        ctx.fillStyle = rgba(C.bomber, 0.27 * (1 - t));
-        ctx.fill();
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = rgba(C.bomber, 1 - t);
-        ctx.stroke();
-    }
-
-    for (const e of sim.enemies) {
-        if (e.alive) drawEnemy(e.type, e.x, -e.y, e.radius, e.hp, e.maxHp, e.hitFlash > 0);
-    }
-
-    for (const wave of sim.shockwaves) {
-        const alpha = wave.alpha;
-        circle(0, 0, wave.radius);
-        ctx.lineWidth = 10;
-        ctx.strokeStyle = rgba(C.energy, alpha * 0.25);
-        ctx.stroke();
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = rgba(C.energy, alpha);
-        ctx.stroke();
-    }
-
-    drawCore();
-
-    if (sim.state === 'READY') {
-        text('OVERKILL 过载', -150, 44, C.text);
-        text('点击屏幕开始', -80, 26, C.text);
-    } else {
-        text('核心 HP ' + sim.core.hp + ' / ' + sim.core.maxHp, -560, 34, C.text);
-        if (sim.state === 'GAME_OVER') {
-            text('核心被摧毁', -150, 44, C.text);
-            text('点击屏幕重新开始', -80, 26, C.text);
-        } else if (sim.survivalTime < 4) {
-            text('点击任意位置释放冲击波', -80, 26, C.text);
+        for (const p of sim.particles) {
+            if (!p.active) continue;
+            const t = 1 - p.age / p.life;
+            circle(p.x, -p.y, p.size * t + 0.5);
+            ctx.fillStyle = rgba(p.color, 0.9 * t);
+            ctx.fill();
+        }
+        for (const fx of sim.deathFx) {
+            const t = fx.age / fx.life;
+            ctx.lineWidth = 3;
+            circle(fx.x, -fx.y, fx.radius * (1 + t * 1.2));
+            ctx.strokeStyle = rgba(ENEMY_COLORS[fx.type], 0.86 * (1 - t));
+            ctx.stroke();
+        }
+        for (const fx of sim.explosionFx) {
+            const t = fx.age / fx.life;
+            const radius = fx.radius * (0.35 + 0.65 * t);
+            circle(fx.x, -fx.y, radius);
+            ctx.fillStyle = rgba(C.bomber, 0.27 * (1 - t));
+            ctx.fill();
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = rgba(C.bomber, 1 - t);
+            ctx.stroke();
+        }
+        for (const e of sim.enemies) {
+            if (e.alive) drawEnemy(e.type, e.x, -e.y, e.radius, e.hp, e.maxHp, e.hitFlash > 0);
+        }
+        for (const wave of sim.shockwaves) {
+            const alpha = wave.alpha;
+            circle(0, 0, wave.radius);
+            ctx.lineWidth = 10 + 6 * wave.charge;
+            ctx.strokeStyle = rgba(C.energy, alpha * 0.25);
+            ctx.stroke();
+            ctx.lineWidth = 4 + 2 * wave.charge;
+            ctx.strokeStyle = rgba(C.energy, alpha);
+            ctx.stroke();
         }
     }
+    drawCore();
+    ctx.restore();
+
+    if (sim.flash > 0) {
+        ctx.fillStyle = rgba(sim.flashColor, 0.27 * (sim.flash / GameConfig.feedback.flashTime));
+        ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
+    }
+
+    if (sim.state === 'HOME') {
+        text('OVERKILL', 0, 250, 84, C.energy);
+        text('过载', 0, 165, 40, C.text);
+        text('最高分 ' + sim.bestScore, 0, 60, 30, C.text);
+        text('按住蓄力 · 松手发射冲击波', 0, -60, 26, C.text);
+    } else {
+        text(String(sim.score), 0, top - 70, 56, C.text);
+        text('HP ' + sim.core.hp + ' / ' + sim.core.maxHp, -280, top - 70, 30, sim.core.hp <= 1 ? C.danger : C.text);
+        if (sim.combo.count >= 2) text(sim.combo.count + ' 连击', 0, top - 130, 32, C.combo);
+        if (sim.state === 'RUNNING' && sim.survivalTime < 5) {
+            text(sim.cooldownLeft > 0 ? '冷却中…' : '按住蓄力 · 松手发射', 0, -120, 26, C.text);
+        }
+        if (sim.charging) {
+            text(sim.chargeRatio >= 1 ? '满蓄力' : '蓄力 ' + Math.round(sim.chargeRatio * 100) + '%', 0, 120, 26, C.energy);
+        }
+        if (comboTextTime > 0) text(comboText, 0, 230, 52, C.combo);
+        if (phaseTextTime > 0) text(phaseText, 0, -230, 36, sim.difficulty.overload ? C.danger : C.energy);
+    }
+
+    if (sim.state === 'PAUSED' || sim.state === 'RESULT') {
+        ctx.fillStyle = 'rgba(5, 7, 15, 0.67)';
+        ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
+        const panelTop = sim.state === 'RESULT' ? 340 : 300;
+        const panelH = sim.state === 'RESULT' ? 760 : 700;
+        roundRect(-300, -panelTop, 600, panelH, 24);
+        ctx.fillStyle = 'rgba(16, 24, 44, 0.92)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = rgba(C.energy, 0.47);
+        ctx.stroke();
+    }
+    if (sim.state === 'PAUSED') {
+        text(screens.confirmRestart ? '重新开始本局？' : '已暂停', 0, screens.confirmRestart ? 80 : 150, 48, C.text);
+    }
+    if (sim.state === 'RESULT' && sim.lastResult) {
+        const r = sim.lastResult;
+        text('核心被摧毁', 0, 260, 52, C.danger);
+        text(String(r.score), 0, 160, 80, C.text);
+        text((r.isNewBest ? '新纪录！ ' : '') + '最高分 ' + r.bestScore, 0, 90, 30, r.isNewBest ? C.coin : C.text);
+        text('生存时间 ' + r.survivalTime.toFixed(1) + ' 秒', 0, 20, 30, C.text);
+        text('最高连击 ' + r.maxCombo, 0, -30, 30, C.combo);
+        text('含生存奖励 ' + r.survivalBonus, 0, -80, 24, C.text);
+    }
+    drawButtons();
     ctx.restore();
 }
+
+function activate(id: ButtonId): void {
+    audio.play('button');
+    switch (id) {
+        case 'start':
+        case 'again':
+            screens.confirmRestart = false;
+            sim.startRound();
+            break;
+        case 'sound':
+            audio.enabled = !audio.enabled;
+            break;
+        case 'pause':
+            sim.pause();
+            break;
+        case 'resume':
+            screens.confirmRestart = false;
+            sim.resume();
+            break;
+        case 'restart':
+            if (screens.confirmRestart) {
+                screens.confirmRestart = false;
+                sim.startRound();
+            } else {
+                screens.confirmRestart = true;
+            }
+            break;
+        case 'home':
+            screens.confirmRestart = false;
+            sim.goHome();
+            break;
+    }
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (activePointer !== null) return;
+    activePointer = e.pointerId;
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    audio.unlock();
+    const p = toLocal(e);
+    const button = screens.hit(sim.state, audio.enabled, p.x, p.y);
+    if (button) {
+        pointerTarget = button;
+    } else if (sim.state === 'RUNNING') {
+        pointerTarget = 'play';
+        sim.press();
+    } else {
+        pointerTarget = null;
+    }
+});
+canvas.addEventListener('pointerup', (e) => {
+    if (activePointer !== null && e.pointerId !== activePointer) return;
+    activePointer = null;
+    const target = pointerTarget;
+    pointerTarget = null;
+    if (target === 'play') {
+        sim.release();
+    } else if (target) {
+        const p = toLocal(e);
+        if (screens.hit(sim.state, audio.enabled, p.x, p.y) === target) activate(target);
+    }
+});
+canvas.addEventListener('pointercancel', () => {
+    activePointer = null;
+    pointerTarget = null;
+    sim.cancelCharge();
+});
+window.addEventListener('blur', () => {
+    activePointer = null;
+    pointerTarget = null;
+    sim.onBackground();
+});
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+        activePointer = null;
+        pointerTarget = null;
+        sim.onBackground();
+    }
+});
+
+sim.events.on('chargeStart', () => audio.play('charge'));
+sim.events.on('shockwave', (p) => audio.play('fire', 0.8 + p.charge * 0.5));
+sim.events.on('enemyKilled', (p) => audio.play(p.type === 'ARMORED' ? 'armor' : 'kill'));
+sim.events.on('explosion', () => audio.play('explosion'));
+sim.events.on('comboThreshold', (p) => {
+    audio.play('combo', 1 + p.combo / 50);
+    comboText = p.label;
+    comboTextTime = GameConfig.feedback.comboTextTime;
+});
+sim.events.on('coreHit', () => audio.play('hurt'));
+sim.events.on('gameOver', () => audio.play('gameover'));
+sim.events.on('phaseChange', (p) => {
+    if (p.name) {
+        phaseText = p.name;
+        phaseTextTime = 1.6;
+    }
+});
 
 let last = performance.now();
 function frame(now: number): void {
@@ -229,17 +438,16 @@ function frame(now: number): void {
     last = now;
     time += dt;
     sim.update(dt);
+    if (comboTextTime > 0) comboTextTime -= dt;
+    if (phaseTextTime > 0) phaseTextTime -= dt;
     draw();
     requestAnimationFrame(frame);
 }
-
-canvas.addEventListener('pointerdown', (event) => {
-    event.preventDefault();
-    sim.tap();
-});
 window.addEventListener('resize', resize);
 resize();
 requestAnimationFrame(frame);
 
-// Exposed for automated checks only.
-(window as unknown as { __overkill: GameSimulation }).__overkill = sim;
+(window as unknown as { __overkill: GameSimulation; __screens: Screens; __audio: ToneSynth }).__overkill = sim;
+(window as unknown as { __screens: Screens }).__screens = screens;
+(window as unknown as { __audio: ToneSynth }).__audio = audio;
+void ComboSystem;

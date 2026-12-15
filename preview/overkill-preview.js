@@ -12,15 +12,21 @@ function __require(id) {
 }
 __factories["preview/preview-main.js"] = function (module, exports) {
 /**
- * Browser preview renderer for stage 1.
- * It drives the same GameSimulation used by the Cocos project and only draws.
+ * Browser preview renderer for stages 1-2.
+ * Drives the same GameSimulation and Screens layout as the Cocos project.
+ * Control: press and hold to charge, release to fire.
  * Built into preview/overkill-preview.js by tools/build-preview.mjs.
  */
 const { GameConfig } = __require("assets/scripts/core/GameConfig.js");
+const { ComboSystem } = __require("assets/scripts/gameplay/ComboSystem.js");
 const { GameSimulation } = __require("assets/scripts/gameplay/GameSimulation.js");
+const { ToneSynth } = __require("assets/scripts/systems/ToneSynth.js");
+const { Screens } = __require("assets/scripts/ui/Screens.js");
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const sim = new GameSimulation();
+const screens = new Screens();
+const audio = new ToneSynth();
 const C = GameConfig.colors;
 const ENEMY_COLORS = {
     NORMAL: C.danger,
@@ -32,12 +38,16 @@ let scale = 1;
 let viewW = GameConfig.design.width;
 let viewH = GameConfig.design.height;
 let time = 0;
+let pointerTarget = null;
+let activePointer = null;
+let comboText = '';
+let comboTextTime = 0;
+let phaseText = '';
+let phaseTextTime = 0;
 function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const availW = window.innerWidth;
     const availH = window.innerHeight;
-    // fitWidth: the design width fills the window width, unless that would
-    // crop the design height; then fit the height instead (letterbox sides).
     scale = availW / GameConfig.design.width;
     if (availH / scale < GameConfig.design.height) {
         scale = availH / GameConfig.design.height;
@@ -50,6 +60,14 @@ function resize() {
     canvas.height = Math.round(availH * dpr);
     ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
     sim.setBounds(viewW / 2, viewH / 2);
+}
+/** Screen pixel -> design units, origin center, y up. */
+function toLocal(e) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+        x: (e.clientX - rect.left) / scale - viewW / 2,
+        y: viewH / 2 - (e.clientY - rect.top) / scale,
+    };
 }
 function rgba(hex, alpha) {
     const n = parseInt(hex.slice(1), 16);
@@ -71,6 +89,15 @@ function polygon(x, y, radius, sides, rotation) {
 function circle(x, y, r) {
     ctx.beginPath();
     ctx.arc(x, y, Math.max(0, r), 0, Math.PI * 2);
+}
+function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
 }
 function drawEnemy(type, x, y, radius, hp, maxHp, flash) {
     const color = ENEMY_COLORS[type];
@@ -116,27 +143,48 @@ function drawEnemy(type, x, y, radius, hp, maxHp, flash) {
 }
 function drawCore() {
     const core = sim.core;
-    const pulse = 1 + Math.sin(time * 3) * 0.05;
-    const dead = sim.state === 'GAME_OVER';
+    const pulseSpeed = sim.charging ? 3 + 10 * sim.chargeRatio : 3;
+    const pulse = 1 + Math.sin(time * pulseSpeed) * (sim.charging ? 0.05 + 0.05 * sim.chargeRatio : 0.05);
+    const dead = sim.state === 'RESULT';
     const base = core.hurtTime > 0 ? C.danger : C.energy;
     const ringRadius = core.radius + 22;
+    const running = sim.state === 'RUNNING' || sim.state === 'PAUSED';
     ctx.lineWidth = 5;
     circle(0, 0, ringRadius);
     ctx.strokeStyle = rgba(C.energy, 0.2);
     ctx.stroke();
-    const ready = 1 - sim.cooldownRatio;
-    if (sim.state === 'RUNNING' && ready > 0) {
-        ctx.beginPath();
-        // Canvas y axis points down, so mirror the Cocos arc.
-        ctx.arc(0, 0, ringRadius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ready, false);
-        ctx.lineWidth = 5;
-        ctx.strokeStyle = sim.rejectFlash > 0 ? C.danger : C.energy;
-        ctx.stroke();
+    if (running) {
+        if (sim.charging) {
+            ctx.beginPath();
+            ctx.arc(0, 0, ringRadius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.001, sim.chargeRatio), false);
+            ctx.lineWidth = 7;
+            ctx.strokeStyle = sim.chargeRatio >= 1 ? '#FFFFFF' : C.energy;
+            ctx.stroke();
+            ctx.lineWidth = 2;
+            circle(0, 0, sim.chargeRadius);
+            ctx.strokeStyle = rgba(C.energy, 0.43);
+            ctx.stroke();
+        }
+        else {
+            const ready = 1 - sim.cooldownRatio;
+            if (ready > 0) {
+                ctx.beginPath();
+                ctx.arc(0, 0, ringRadius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ready, false);
+                ctx.lineWidth = 5;
+                ctx.strokeStyle = sim.rejectFlash > 0 ? C.danger : rgba(C.energy, sim.cooldownLeft > 0 ? 0.6 : 1);
+                ctx.stroke();
+            }
+        }
     }
     ctx.lineWidth = 2;
     circle(0, 0, (core.radius + 10) * pulse);
     ctx.strokeStyle = rgba(base, 0.47);
     ctx.stroke();
+    if (sim.charging) {
+        circle(0, 0, core.radius * (0.35 + 0.6 * sim.chargeRatio));
+        ctx.fillStyle = rgba(C.energy, 0.6);
+        ctx.fill();
+    }
     circle(0, 0, core.radius * pulse);
     ctx.fillStyle = rgba(base, dead ? 0.16 : 0.35);
     ctx.fill();
@@ -147,14 +195,25 @@ function drawCore() {
     ctx.fillStyle = dead ? C.danger : '#FFFFFF';
     ctx.fill();
 }
-function text(value, y, size, color) {
+function text(value, x, y, size, color) {
     if (!value)
         return;
     ctx.fillStyle = color;
     ctx.font = size + 'px system-ui, "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(value, 0, y);
+    ctx.fillText(value, x, -y);
+}
+function drawButtons() {
+    for (const b of screens.buttons(sim.state, audio.enabled)) {
+        roundRect(b.x - b.w / 2, -b.y - b.h / 2, b.w, b.h, 16);
+        ctx.fillStyle = b.id === 'start' || b.id === 'again' || b.id === 'resume' ? rgba(C.energy, 0.2) : 'rgba(20, 30, 52, 0.86)';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = b.id === 'restart' && screens.confirmRestart ? C.danger : C.energy;
+        ctx.stroke();
+        text(b.label, b.x, b.y, b.icon ? 30 : 34, C.text);
+    }
 }
 function draw() {
     ctx.save();
@@ -162,80 +221,240 @@ function draw() {
     ctx.fillStyle = '#05070f';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.restore();
+    const top = viewH / 2;
     ctx.save();
     ctx.translate(viewW / 2, viewH / 2);
     ctx.fillStyle = C.background;
     ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
-    ctx.lineWidth = 1;
-    circle(0, 0, GameConfig.shockwave.maxRadius);
-    ctx.strokeStyle = rgba(C.energy, 0.11);
-    ctx.stroke();
-    for (const fx of sim.deathFx) {
-        const t = fx.age / fx.life;
-        ctx.lineWidth = 3;
-        circle(fx.x, -fx.y, fx.radius * (1 + t * 1.2));
-        ctx.strokeStyle = rgba(ENEMY_COLORS[fx.type], 0.86 * (1 - t));
+    const shakeX = sim.shake > 0 ? (Math.random() * 2 - 1) * sim.shake : 0;
+    const shakeY = sim.shake > 0 ? (Math.random() * 2 - 1) * sim.shake : 0;
+    ctx.save();
+    ctx.translate(shakeX, shakeY);
+    if (sim.state !== 'HOME') {
+        ctx.lineWidth = 1;
+        circle(0, 0, GameConfig.shockwave.maxRadius);
+        ctx.strokeStyle = rgba(C.energy, 0.11);
         ctx.stroke();
-    }
-    for (const fx of sim.explosionFx) {
-        const t = fx.age / fx.life;
-        const radius = fx.radius * (0.35 + 0.65 * t);
-        circle(fx.x, -fx.y, radius);
-        ctx.fillStyle = rgba(C.bomber, 0.27 * (1 - t));
-        ctx.fill();
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = rgba(C.bomber, 1 - t);
-        ctx.stroke();
-    }
-    for (const e of sim.enemies) {
-        if (e.alive)
-            drawEnemy(e.type, e.x, -e.y, e.radius, e.hp, e.maxHp, e.hitFlash > 0);
-    }
-    for (const wave of sim.shockwaves) {
-        const alpha = wave.alpha;
-        circle(0, 0, wave.radius);
-        ctx.lineWidth = 10;
-        ctx.strokeStyle = rgba(C.energy, alpha * 0.25);
-        ctx.stroke();
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = rgba(C.energy, alpha);
-        ctx.stroke();
+        for (const p of sim.particles) {
+            if (!p.active)
+                continue;
+            const t = 1 - p.age / p.life;
+            circle(p.x, -p.y, p.size * t + 0.5);
+            ctx.fillStyle = rgba(p.color, 0.9 * t);
+            ctx.fill();
+        }
+        for (const fx of sim.deathFx) {
+            const t = fx.age / fx.life;
+            ctx.lineWidth = 3;
+            circle(fx.x, -fx.y, fx.radius * (1 + t * 1.2));
+            ctx.strokeStyle = rgba(ENEMY_COLORS[fx.type], 0.86 * (1 - t));
+            ctx.stroke();
+        }
+        for (const fx of sim.explosionFx) {
+            const t = fx.age / fx.life;
+            const radius = fx.radius * (0.35 + 0.65 * t);
+            circle(fx.x, -fx.y, radius);
+            ctx.fillStyle = rgba(C.bomber, 0.27 * (1 - t));
+            ctx.fill();
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = rgba(C.bomber, 1 - t);
+            ctx.stroke();
+        }
+        for (const e of sim.enemies) {
+            if (e.alive)
+                drawEnemy(e.type, e.x, -e.y, e.radius, e.hp, e.maxHp, e.hitFlash > 0);
+        }
+        for (const wave of sim.shockwaves) {
+            const alpha = wave.alpha;
+            circle(0, 0, wave.radius);
+            ctx.lineWidth = 10 + 6 * wave.charge;
+            ctx.strokeStyle = rgba(C.energy, alpha * 0.25);
+            ctx.stroke();
+            ctx.lineWidth = 4 + 2 * wave.charge;
+            ctx.strokeStyle = rgba(C.energy, alpha);
+            ctx.stroke();
+        }
     }
     drawCore();
-    if (sim.state === 'READY') {
-        text('OVERKILL 过载', -150, 44, C.text);
-        text('点击屏幕开始', -80, 26, C.text);
+    ctx.restore();
+    if (sim.flash > 0) {
+        ctx.fillStyle = rgba(sim.flashColor, 0.27 * (sim.flash / GameConfig.feedback.flashTime));
+        ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
+    }
+    if (sim.state === 'HOME') {
+        text('OVERKILL', 0, 250, 84, C.energy);
+        text('过载', 0, 165, 40, C.text);
+        text('最高分 ' + sim.bestScore, 0, 60, 30, C.text);
+        text('按住蓄力 · 松手发射冲击波', 0, -60, 26, C.text);
     }
     else {
-        text('核心 HP ' + sim.core.hp + ' / ' + sim.core.maxHp, -560, 34, C.text);
-        if (sim.state === 'GAME_OVER') {
-            text('核心被摧毁', -150, 44, C.text);
-            text('点击屏幕重新开始', -80, 26, C.text);
+        text(String(sim.score), 0, top - 70, 56, C.text);
+        text('HP ' + sim.core.hp + ' / ' + sim.core.maxHp, -280, top - 70, 30, sim.core.hp <= 1 ? C.danger : C.text);
+        if (sim.combo.count >= 2)
+            text(sim.combo.count + ' 连击', 0, top - 130, 32, C.combo);
+        if (sim.state === 'RUNNING' && sim.survivalTime < 5) {
+            text(sim.cooldownLeft > 0 ? '冷却中…' : '按住蓄力 · 松手发射', 0, -120, 26, C.text);
         }
-        else if (sim.survivalTime < 4) {
-            text('点击任意位置释放冲击波', -80, 26, C.text);
+        if (sim.charging) {
+            text(sim.chargeRatio >= 1 ? '满蓄力' : '蓄力 ' + Math.round(sim.chargeRatio * 100) + '%', 0, 120, 26, C.energy);
         }
+        if (comboTextTime > 0)
+            text(comboText, 0, 230, 52, C.combo);
+        if (phaseTextTime > 0)
+            text(phaseText, 0, -230, 36, sim.difficulty.overload ? C.danger : C.energy);
     }
+    if (sim.state === 'PAUSED' || sim.state === 'RESULT') {
+        ctx.fillStyle = 'rgba(5, 7, 15, 0.67)';
+        ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
+        const panelTop = sim.state === 'RESULT' ? 340 : 300;
+        const panelH = sim.state === 'RESULT' ? 760 : 700;
+        roundRect(-300, -panelTop, 600, panelH, 24);
+        ctx.fillStyle = 'rgba(16, 24, 44, 0.92)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = rgba(C.energy, 0.47);
+        ctx.stroke();
+    }
+    if (sim.state === 'PAUSED') {
+        text(screens.confirmRestart ? '重新开始本局？' : '已暂停', 0, screens.confirmRestart ? 80 : 150, 48, C.text);
+    }
+    if (sim.state === 'RESULT' && sim.lastResult) {
+        const r = sim.lastResult;
+        text('核心被摧毁', 0, 260, 52, C.danger);
+        text(String(r.score), 0, 160, 80, C.text);
+        text((r.isNewBest ? '新纪录！ ' : '') + '最高分 ' + r.bestScore, 0, 90, 30, r.isNewBest ? C.coin : C.text);
+        text('生存时间 ' + r.survivalTime.toFixed(1) + ' 秒', 0, 20, 30, C.text);
+        text('最高连击 ' + r.maxCombo, 0, -30, 30, C.combo);
+        text('含生存奖励 ' + r.survivalBonus, 0, -80, 24, C.text);
+    }
+    drawButtons();
     ctx.restore();
 }
+function activate(id) {
+    audio.play('button');
+    switch (id) {
+        case 'start':
+        case 'again':
+            screens.confirmRestart = false;
+            sim.startRound();
+            break;
+        case 'sound':
+            audio.enabled = !audio.enabled;
+            break;
+        case 'pause':
+            sim.pause();
+            break;
+        case 'resume':
+            screens.confirmRestart = false;
+            sim.resume();
+            break;
+        case 'restart':
+            if (screens.confirmRestart) {
+                screens.confirmRestart = false;
+                sim.startRound();
+            }
+            else {
+                screens.confirmRestart = true;
+            }
+            break;
+        case 'home':
+            screens.confirmRestart = false;
+            sim.goHome();
+            break;
+    }
+}
+canvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (activePointer !== null)
+        return;
+    activePointer = e.pointerId;
+    try {
+        canvas.setPointerCapture(e.pointerId);
+    }
+    catch ( /* ignore */_a) { /* ignore */ }
+    audio.unlock();
+    const p = toLocal(e);
+    const button = screens.hit(sim.state, audio.enabled, p.x, p.y);
+    if (button) {
+        pointerTarget = button;
+    }
+    else if (sim.state === 'RUNNING') {
+        pointerTarget = 'play';
+        sim.press();
+    }
+    else {
+        pointerTarget = null;
+    }
+});
+canvas.addEventListener('pointerup', (e) => {
+    if (activePointer !== null && e.pointerId !== activePointer)
+        return;
+    activePointer = null;
+    const target = pointerTarget;
+    pointerTarget = null;
+    if (target === 'play') {
+        sim.release();
+    }
+    else if (target) {
+        const p = toLocal(e);
+        if (screens.hit(sim.state, audio.enabled, p.x, p.y) === target)
+            activate(target);
+    }
+});
+canvas.addEventListener('pointercancel', () => {
+    activePointer = null;
+    pointerTarget = null;
+    sim.cancelCharge();
+});
+window.addEventListener('blur', () => {
+    activePointer = null;
+    pointerTarget = null;
+    sim.onBackground();
+});
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+        activePointer = null;
+        pointerTarget = null;
+        sim.onBackground();
+    }
+});
+sim.events.on('chargeStart', () => audio.play('charge'));
+sim.events.on('shockwave', (p) => audio.play('fire', 0.8 + p.charge * 0.5));
+sim.events.on('enemyKilled', (p) => audio.play(p.type === 'ARMORED' ? 'armor' : 'kill'));
+sim.events.on('explosion', () => audio.play('explosion'));
+sim.events.on('comboThreshold', (p) => {
+    audio.play('combo', 1 + p.combo / 50);
+    comboText = p.label;
+    comboTextTime = GameConfig.feedback.comboTextTime;
+});
+sim.events.on('coreHit', () => audio.play('hurt'));
+sim.events.on('gameOver', () => audio.play('gameover'));
+sim.events.on('phaseChange', (p) => {
+    if (p.name) {
+        phaseText = p.name;
+        phaseTextTime = 1.6;
+    }
+});
 let last = performance.now();
 function frame(now) {
     const dt = (now - last) / 1000;
     last = now;
     time += dt;
     sim.update(dt);
+    if (comboTextTime > 0)
+        comboTextTime -= dt;
+    if (phaseTextTime > 0)
+        phaseTextTime -= dt;
     draw();
     requestAnimationFrame(frame);
 }
-canvas.addEventListener('pointerdown', (event) => {
-    event.preventDefault();
-    sim.tap();
-});
 window.addEventListener('resize', resize);
 resize();
 requestAnimationFrame(frame);
-// Exposed for automated checks only.
 window.__overkill = sim;
+window.__screens = screens;
+window.__audio = audio;
+void ComboSystem;
 
 
 };
@@ -245,7 +464,8 @@ __factories["assets/scripts/core/GameConfig.js"] = function (module, exports) {
  * for the browser preview in preview/.
  *
  * Shockwave, explosion and core values are the initial debug numbers from the
- * task book (section 2.4). The rest are stage 1 debug values, not balance.
+ * task book (section 2.4). Charge numbers were chosen for the hold-to-charge,
+ * release-to-fire control requested by the user. Other numbers are debug values.
  */
 const GameConfig = {
     design: {
@@ -259,16 +479,29 @@ const GameConfig = {
         radius: 34,
     },
     shockwave: {
-        /** Maximum shockwave radius, design units. */
+        /** Maximum shockwave radius at full charge, design units. */
         maxRadius: 360,
-        /** Time to expand from the core to maxRadius, seconds. */
+        /** Time for a full-radius shockwave to expand, seconds. Smaller waves keep the same expansion speed. */
         expandTime: 0.45,
-        /** Seconds before the next tap can release a shockwave. */
-        tapCooldown: 1.2,
-        /** Base damage per hit. */
+        /** Seconds after a shot before the next charge can start. */
+        cooldown: 1.2,
+        /** Base damage per hit. Unchanged by charge. */
         baseDamage: 1,
-        /** How long the ring stays visible while fading after reaching maxRadius. */
+        /** How long the ring stays visible while fading after reaching its radius. */
         fadeTime: 0.12,
+    },
+    /**
+     * Hold to charge, release to fire.
+     * Charge 0..1 grows linearly while held. Shockwave radius =
+     * minRadius + (maxRadius - minRadius) * charge. Damage stays 1.
+     */
+    charge: {
+        /** Seconds of holding to reach full charge. */
+        fullTime: 0.9,
+        /** Radius of a quick press-and-release shot. */
+        minRadius: 140,
+        /** A press shorter than this is ignored (no shot, no cooldown). */
+        minHoldTime: 0.04,
     },
     explosion: {
         /** Chain explosion radius, design units. */
@@ -280,8 +513,7 @@ const GameConfig = {
     chain: {
         /**
          * Maximum chain events (deaths, explosions, splits) resolved in one frame.
-         * Leftover events continue on the next frame. This bounds the work per
-         * frame even if content changes later create longer chains.
+         * Leftover events continue on the next frame.
          */
         maxEventsPerFrame: 64,
         /** Absolute cap per frame. Only reached if the queue grows without bound. */
@@ -293,38 +525,87 @@ const GameConfig = {
         offset: 26,
     },
     enemies: {
-        NORMAL: { hp: 1, speed: 85, radius: 22, contactDamage: 1 },
-        ARMORED: { hp: 2, speed: 55, radius: 30, contactDamage: 1 },
-        BOMBER: { hp: 1, speed: 70, radius: 24, contactDamage: 1 },
-        RUSHER: { hp: 1, speed: 190, radius: 14, contactDamage: 1 },
+        NORMAL: { hp: 1, speed: 85, radius: 22, contactDamage: 1, score: 10 },
+        ARMORED: { hp: 2, speed: 55, radius: 30, contactDamage: 1, score: 30 },
+        BOMBER: { hp: 1, speed: 70, radius: 24, contactDamage: 1, score: 20 },
+        RUSHER: { hp: 1, speed: 190, radius: 14, contactDamage: 1, score: 15 },
     },
-    /**
-     * Stage 1 spawn: fixed interval and fixed mix, capped. No difficulty ramp
-     * (that is stage 2).
-     */
     spawn: {
-        interval: 1.1,
         /** Delay before the first enemy of a round. */
         firstDelay: 0.6,
-        maxAlive: 24,
         /** Extra distance outside the visible edge where enemies appear. */
         margin: 40,
-        weights: {
-            NORMAL: 0.5,
-            RUSHER: 0.2,
-            ARMORED: 0.15,
-            BOMBER: 0.15,
-        },
+        /** Hard cap on alive enemies regardless of difficulty. */
+        hardMaxAlive: 36,
+    },
+    /**
+     * Difficulty timeline from task book 2.6. Each phase starts at `from` seconds.
+     * interval = seconds between spawns. After the last phase, the interval
+     * shrinks slowly toward minInterval and maxAlive grows toward hardMaxAlive.
+     */
+    difficulty: {
+        phases: [
+            { from: 0, name: '', interval: 1.3, maxAlive: 8, weights: { NORMAL: 0.85, RUSHER: 0.15, ARMORED: 0, BOMBER: 0 } },
+            { from: 15, name: '', interval: 1.05, maxAlive: 12, weights: { NORMAL: 0.75, RUSHER: 0.25, ARMORED: 0, BOMBER: 0 } },
+            { from: 30, name: '装甲来袭', interval: 0.95, maxAlive: 15, weights: { NORMAL: 0.6, RUSHER: 0.2, ARMORED: 0.2, BOMBER: 0 } },
+            { from: 45, name: '爆炸敌人出现', interval: 0.85, maxAlive: 18, weights: { NORMAL: 0.5, RUSHER: 0.2, ARMORED: 0.15, BOMBER: 0.15 } },
+            { from: 60, name: '混合进攻', interval: 0.75, maxAlive: 22, weights: { NORMAL: 0.4, RUSHER: 0.22, ARMORED: 0.2, BOMBER: 0.18 } },
+            { from: 90, name: 'OVERLOAD', interval: 0.65, maxAlive: 26, weights: { NORMAL: 0.34, RUSHER: 0.24, ARMORED: 0.22, BOMBER: 0.2 } },
+        ],
+        /** Overload ramp: interval multiplier change per second after 90s. */
+        overloadIntervalDecayPerSecond: 0.004,
+        minInterval: 0.4,
+        /** Overload: extra alive cap per second after 90s. */
+        overloadMaxAlivePerSecond: 0.05,
+        /** Enemy speed multiplier grows slowly in overload, capped. */
+        overloadSpeedPerSecond: 0.003,
+        maxSpeedMultiplier: 1.35,
+    },
+    combo: {
+        /** Seconds after a kill during which the next kill continues the combo. */
+        window: 2.0,
+        thresholds: [
+            { count: 5, label: 'COMBO' },
+            { count: 10, label: 'GREAT' },
+            { count: 20, label: 'SUPER' },
+            { count: 35, label: 'OVERKILL' },
+            { count: 50, label: 'MASS DESTRUCTION' },
+        ],
+    },
+    score: {
+        /** Extra score for a kill caused by an explosion (chain bonus). */
+        chainBonus: 5,
+        /** Score multiplier grows by this per combo step. */
+        comboMultiplierStep: 0.1,
+        /** Combo kills per multiplier step. */
+        comboMultiplierEvery: 5,
+        maxComboMultiplier: 3,
+        /** Survival bonus at the end of a round, per second survived. */
+        survivalPerSecond: 2,
     },
     feedback: {
         /** Hit flash duration, seconds. */
         hitFlashTime: 0.12,
         /** Core hurt flash duration, seconds. */
         coreHurtTime: 0.35,
-        /** Rejected-tap (cooling down) flash duration, seconds. */
+        /** Rejected press (cooling down) flash duration, seconds. */
         rejectTime: 0.18,
         /** Death burst lifetime, seconds. */
         deathFxTime: 0.28,
+        /** Particles per death. */
+        particlesPerDeath: 7,
+        particlesPerExplosion: 12,
+        maxParticles: 160,
+        particleLife: 0.45,
+        /** Screen shake amplitude in design units for kills / explosions / core hits. */
+        shakeKill: 3,
+        shakeExplosion: 8,
+        shakeCoreHit: 14,
+        shakeDecay: 6,
+        shakeMax: 18,
+        /** Combo text and flash durations. */
+        comboTextTime: 0.9,
+        flashTime: 0.18,
     },
     /** Frame delta is clamped so a hitch cannot teleport enemies through the core. */
     maxDeltaTime: 0.05,
@@ -333,6 +614,8 @@ const GameConfig = {
         energy: '#54E6FF',
         danger: '#FF4F69',
         text: '#EAF2FF',
+        coin: '#FFC857',
+        combo: '#B58AFF',
         armored: '#B58AFF',
         bomber: '#FFC857',
     },
@@ -340,48 +623,137 @@ const GameConfig = {
 
 exports.GameConfig = GameConfig;
 };
+__factories["assets/scripts/gameplay/ComboSystem.js"] = function (module, exports) {
+const { GameConfig } = __require("assets/scripts/core/GameConfig.js");
+/** Combo count with a time window. */
+class ComboSystem {
+    constructor() {
+        this.count = 0;
+        this.maxCount = 0;
+        this.timeLeft = 0;
+    }
+    reset() {
+        this.count = 0;
+        this.maxCount = 0;
+        this.timeLeft = 0;
+    }
+    /** Registers one kill. Returns the threshold label if this kill reached a new threshold. */
+    addKill() {
+        const before = ComboSystem.labelFor(this.count);
+        this.count++;
+        this.timeLeft = GameConfig.combo.window;
+        if (this.count > this.maxCount) {
+            this.maxCount = this.count;
+        }
+        const after = ComboSystem.labelFor(this.count);
+        return after !== before ? after : null;
+    }
+    update(dt) {
+        if (this.count > 0) {
+            this.timeLeft -= dt;
+            if (this.timeLeft <= 0) {
+                this.count = 0;
+                this.timeLeft = 0;
+            }
+        }
+    }
+    /** Highest threshold label reached by this combo count, or '' below the first. */
+    static labelFor(count) {
+        let label = '';
+        for (const t of GameConfig.combo.thresholds) {
+            if (count >= t.count) {
+                label = t.label;
+            }
+        }
+        return label;
+    }
+    get multiplier() {
+        const s = GameConfig.score;
+        return Math.min(s.maxComboMultiplier, 1 + Math.floor(this.count / s.comboMultiplierEvery) * s.comboMultiplierStep);
+    }
+}
+
+exports.ComboSystem = ComboSystem;
+};
 __factories["assets/scripts/gameplay/GameSimulation.js"] = function (module, exports) {
 const { GameConfig } = __require("assets/scripts/core/GameConfig.js");
 const { EventManager } = __require("assets/scripts/core/EventManager.js");
+const { ComboSystem } = __require("assets/scripts/gameplay/ComboSystem.js");
 const { CollisionManager } = __require("assets/scripts/gameplay/CollisionManager.js");
 const { EnemyManager } = __require("assets/scripts/gameplay/EnemyManager.js");
 const { ChainQueue } = __require("assets/scripts/gameplay/Explosion.js");
 const { PlayerCore } = __require("assets/scripts/gameplay/PlayerCore.js");
 const { Shockwave } = __require("assets/scripts/gameplay/Shockwave.js");
+const { DifficultySystem } = __require("assets/scripts/systems/DifficultySystem.js");
+const { ScoreSystem } = __require("assets/scripts/systems/ScoreSystem.js");
 /**
- * Engine-independent stage 1 rules: core, enemies, shockwave, explosions,
- * splits, chain queue, HP and death. The Cocos view (boot/Boot.ts) and the
- * browser preview (preview/) both drive this class and only draw its state.
+ * Engine-independent rules: core, enemies, hold-to-charge / release-to-fire
+ * shockwave, explosions, splits, chain queue, HP, score, combo, difficulty,
+ * pause and screens. The Cocos view (boot/Boot.ts) and the browser preview
+ * (preview/) both drive this class and only draw its state.
  */
 class GameSimulation {
     constructor(random = Math.random) {
         this.events = new EventManager();
         this.core = new PlayerCore();
+        this.combo = new ComboSystem();
+        this.scoring = new ScoreSystem();
         this.shockwaves = [];
         this.explosionFx = [];
         this.deathFx = [];
-        this.state = 'READY';
+        this.particles = [];
+        this.state = 'HOME';
         this.round = 0;
         this.survivalTime = 0;
         this.cooldownLeft = 0;
         this.rejectFlash = 0;
         this.halfWidth = GameConfig.design.width / 2;
         this.halfHeight = GameConfig.design.height / 2;
-        /** Chain events resolved during the last update, for diagnostics. */
+        /** True while the pointer is held and charging. */
+        this.charging = false;
+        /** Seconds the current charge has been held. */
+        this.chargeTime = 0;
+        /** Pointer is down but charging is blocked (e.g. pressed during cooldown). */
+        this.pointerDown = false;
+        this.pressBlocked = false;
+        /** Best score this session. Not saved (saving is stage 3). */
+        this.bestScore = 0;
+        this.lastResult = null;
+        this.phaseIndex = 0;
+        this.shake = 0;
+        this.flash = 0;
+        this.flashColor = GameConfig.colors.energy;
         this.lastFrameChainEvents = 0;
-        /** Largest number of chain events resolved in one frame this round. */
         this.maxFrameChainEvents = 0;
         this.chain = new ChainQueue();
+        this.random = random;
         this.enemyManager = new EnemyManager(random);
     }
     get enemies() {
         return this.enemyManager.enemies;
     }
-    /** 0 when a tap can fire, 1 right after firing. */
-    get cooldownRatio() {
-        return Math.max(0, Math.min(1, this.cooldownLeft / GameConfig.shockwave.tapCooldown));
+    get score() {
+        return this.scoring.score;
     }
-    /** Visible half extents, used to spawn enemies outside the screen. */
+    get difficulty() {
+        return DifficultySystem.at(this.survivalTime);
+    }
+    /** 0..1 charge progress. */
+    get chargeRatio() {
+        if (!this.charging) {
+            return 0;
+        }
+        return Math.max(0, Math.min(1, this.chargeTime / GameConfig.charge.fullTime));
+    }
+    /** Radius the shockwave would reach if released now. */
+    get chargeRadius() {
+        const { minRadius } = GameConfig.charge;
+        return minRadius + (GameConfig.shockwave.maxRadius - minRadius) * this.chargeRatio;
+    }
+    /** 0 when ready, 1 right after firing. */
+    get cooldownRatio() {
+        return Math.max(0, Math.min(1, this.cooldownLeft / GameConfig.shockwave.cooldown));
+    }
     setBounds(halfWidth, halfHeight) {
         if (halfWidth > 0) {
             this.halfWidth = halfWidth;
@@ -390,41 +762,119 @@ class GameSimulation {
             this.halfHeight = halfHeight;
         }
     }
+    setState(state) {
+        if (this.state !== state) {
+            this.state = state;
+            this.events.emit('stateChange', { state });
+        }
+    }
     startRound() {
         this.round++;
-        this.state = 'RUNNING';
         this.survivalTime = 0;
         this.cooldownLeft = 0;
         this.rejectFlash = 0;
+        this.charging = false;
+        this.chargeTime = 0;
+        this.pointerDown = false;
+        this.pressBlocked = false;
         this.core.reset();
         this.enemyManager.reset();
+        this.combo.reset();
+        this.scoring.reset();
         this.shockwaves.length = 0;
         this.explosionFx.length = 0;
         this.deathFx.length = 0;
         this.chain.clear();
+        for (const p of this.particles) {
+            p.active = false;
+        }
+        this.shake = 0;
+        this.flash = 0;
+        this.phaseIndex = 0;
         this.lastFrameChainEvents = 0;
         this.maxFrameChainEvents = 0;
+        this.lastResult = null;
+        this.setState('RUNNING');
         this.events.emit('roundStart', { round: this.round });
     }
-    /** A tap anywhere on screen. */
-    tap() {
-        if (this.state === 'READY') {
-            this.startRound();
-            return 'started';
+    goHome() {
+        this.cancelCharge();
+        this.setState('HOME');
+    }
+    pause() {
+        if (this.state !== 'RUNNING') {
+            return;
         }
-        if (this.state === 'GAME_OVER') {
-            this.startRound();
-            return 'restarted';
+        this.cancelCharge();
+        this.setState('PAUSED');
+        this.events.emit('pause', {});
+    }
+    resume() {
+        if (this.state !== 'PAUSED') {
+            return;
         }
+        this.setState('RUNNING');
+        this.events.emit('resume', {});
+    }
+    /** App went to background: pause a running round, drop any charge. */
+    onBackground() {
+        this.cancelCharge();
+        if (this.state === 'RUNNING') {
+            this.pause();
+        }
+    }
+    /** Pointer pressed on the play area. Starts charging; never fires. */
+    press() {
+        if (this.state !== 'RUNNING') {
+            return 'ignored';
+        }
+        this.pointerDown = true;
         if (this.cooldownLeft > 0) {
+            this.pressBlocked = true;
             this.rejectFlash = GameConfig.feedback.rejectTime;
-            this.events.emit('tapRejected', { cooldownLeft: this.cooldownLeft });
+            this.events.emit('pressRejected', { cooldownLeft: this.cooldownLeft });
             return 'cooldown';
         }
-        this.shockwaves.push(new Shockwave());
-        this.cooldownLeft = GameConfig.shockwave.tapCooldown;
-        this.events.emit('shockwave', { radius: 0 });
+        this.pressBlocked = false;
+        this.charging = true;
+        this.chargeTime = 0;
+        this.events.emit('chargeStart', {});
+        return 'charging';
+    }
+    /** Pointer released on the play area. Fires with the current charge. */
+    release() {
+        const wasDown = this.pointerDown;
+        this.pointerDown = false;
+        if (!wasDown || this.state !== 'RUNNING' || !this.charging) {
+            this.charging = false;
+            this.chargeTime = 0;
+            this.pressBlocked = false;
+            return 'ignored';
+        }
+        if (this.chargeTime < GameConfig.charge.minHoldTime) {
+            this.charging = false;
+            this.chargeTime = 0;
+            return 'ignored';
+        }
+        const charge = this.chargeRatio;
+        const radius = this.chargeRadius;
+        this.charging = false;
+        this.chargeTime = 0;
+        this.shockwaves.push(new Shockwave(radius, charge, GameConfig.shockwave.baseDamage));
+        this.cooldownLeft = GameConfig.shockwave.cooldown;
+        this.events.emit('shockwave', { radius, charge });
         return 'shockwave';
+    }
+    /** Pointer cancelled (touchcancel, lost focus). Drops the charge without firing. */
+    cancelCharge() {
+        const wasCharging = this.charging;
+        this.charging = false;
+        this.chargeTime = 0;
+        this.pointerDown = false;
+        this.pressBlocked = false;
+        if (wasCharging) {
+            this.events.emit('chargeCancel', {});
+        }
     }
     update(deltaTime) {
         const dt = Math.max(0, Math.min(deltaTime, GameConfig.maxDeltaTime));
@@ -433,19 +883,58 @@ class GameSimulation {
             return;
         }
         this.survivalTime += dt;
+        const diff = this.difficulty;
+        if (diff.phaseIndex !== this.phaseIndex) {
+            this.phaseIndex = diff.phaseIndex;
+            this.events.emit('phaseChange', { phaseIndex: diff.phaseIndex, name: diff.name });
+        }
+        const cooldownBefore = this.cooldownLeft;
         this.cooldownLeft = Math.max(0, this.cooldownLeft - dt);
+        // A press during cooldown starts charging once the cooldown ends, if still held.
+        if (this.pointerDown && this.pressBlocked && cooldownBefore > 0 && this.cooldownLeft === 0) {
+            this.pressBlocked = false;
+            this.charging = true;
+            this.chargeTime = 0;
+            this.events.emit('chargeStart', {});
+        }
+        if (this.charging) {
+            this.chargeTime += dt;
+        }
         this.core.update(dt);
-        this.enemyManager.updateSpawning(dt, this.halfWidth, this.halfHeight);
-        this.enemyManager.move(dt, this.core.x, this.core.y);
+        this.combo.update(dt);
+        this.enemyManager.updateSpawning(dt, this.halfWidth, this.halfHeight, diff.interval, diff.maxAlive, diff.weights);
+        this.enemyManager.move(dt, this.core.x, this.core.y, diff.speedMultiplier);
         this.checkCoreContacts();
         this.updateShockwaves(dt);
         this.resolveChain();
         this.enemyManager.collectDead();
         if (this.core.dead) {
-            this.state = 'GAME_OVER';
-            this.chain.clear();
-            this.events.emit('gameOver', { round: this.round, survivalTime: this.survivalTime });
+            this.finishRound();
         }
+    }
+    finishRound() {
+        this.cancelCharge();
+        this.chain.clear();
+        const bonus = this.scoring.addSurvivalBonus(this.survivalTime);
+        const isNewBest = this.scoring.score > this.bestScore;
+        if (isNewBest) {
+            this.bestScore = this.scoring.score;
+        }
+        this.lastResult = {
+            score: this.scoring.score,
+            bestScore: this.bestScore,
+            isNewBest,
+            survivalTime: this.survivalTime,
+            maxCombo: this.combo.maxCount,
+            survivalBonus: bonus,
+        };
+        this.setState('RESULT');
+        this.events.emit('gameOver', {
+            round: this.round,
+            survivalTime: this.survivalTime,
+            score: this.scoring.score,
+            maxCombo: this.combo.maxCount,
+        });
     }
     /** Debug/test helper: place an enemy directly. */
     debugSpawn(type, x, y) {
@@ -469,7 +958,7 @@ class GameSimulation {
                 }
                 if (CollisionManager.shockwaveReached(enemy, this.core.x, this.core.y, wave.radius)) {
                     wave.markHit(enemy.id);
-                    this.damageEnemy(enemy, GameConfig.shockwave.baseDamage, 'shockwave');
+                    this.damageEnemy(enemy, wave.damage, 'shockwave');
                 }
             }
         }
@@ -485,9 +974,9 @@ class GameSimulation {
                 continue;
             }
             if (CollisionManager.touchesCore(enemy, this.core.x, this.core.y, this.core.radius)) {
-                // Contact consumes the enemy without triggering its death effect.
                 enemy.alive = false;
                 this.core.takeDamage(GameConfig.enemies[enemy.type].contactDamage);
+                this.addShake(GameConfig.feedback.shakeCoreHit);
                 this.events.emit('coreHit', { hp: this.core.hp, enemyType: enemy.type });
                 if (this.core.dead) {
                     return;
@@ -523,14 +1012,18 @@ class GameSimulation {
                 dirX: dx / len,
                 dirY: dy / len,
             });
-            this.events.emit('enemyKilled', { type: enemy.type, x: enemy.x, y: enemy.y, source });
+            const label = this.combo.addKill();
+            const points = this.scoring.addKill(enemy.type, source === 'explosion', this.combo.multiplier);
+            this.spawnParticles(enemy.x, enemy.y, GameConfig.feedback.particlesPerDeath, colorFor(enemy.type));
+            this.addShake(GameConfig.feedback.shakeKill);
+            this.events.emit('enemyKilled', { type: enemy.type, x: enemy.x, y: enemy.y, source, combo: this.combo.count, points });
+            if (label) {
+                this.flash = GameConfig.feedback.flashTime;
+                this.flashColor = GameConfig.colors.combo;
+                this.events.emit('comboThreshold', { combo: this.combo.count, label });
+            }
         }
     }
-    /**
-     * Drains death effects iteratively. At most maxEventsPerFrame events run per
-     * frame; the rest wait for the next frame. hardEventCapPerFrame is a final
-     * guard against an unbounded queue.
-     */
     resolveChain() {
         let processed = 0;
         const budget = GameConfig.chain.maxEventsPerFrame;
@@ -562,8 +1055,9 @@ class GameSimulation {
                     age: 0,
                     life: GameConfig.explosion.visualTime,
                 });
+                this.spawnParticles(event.x, event.y, GameConfig.feedback.particlesPerExplosion, GameConfig.colors.bomber);
+                this.addShake(GameConfig.feedback.shakeExplosion);
                 this.events.emit('explosion', { x: event.x, y: event.y, radius: event.radius });
-                // Snapshot the list: newly spawned children are handled by later events.
                 const targets = this.enemyManager.enemies.slice();
                 for (const target of targets) {
                     if (target.alive && CollisionManager.inExplosion(target, event.x, event.y, event.radius)) {
@@ -581,8 +1075,6 @@ class GameSimulation {
                     const x = event.x + perpX * side * GameConfig.split.offset;
                     const y = event.y + perpY * side * GameConfig.split.offset;
                     const child = this.enemyManager.spawn('NORMAL', x, y, true);
-                    // The wave that killed the parent has already passed this spot;
-                    // do not let it erase the children on the same expansion.
                     for (const wave of this.shockwaves) {
                         wave.markHit(child.id);
                     }
@@ -596,27 +1088,93 @@ class GameSimulation {
             this.maxFrameChainEvents = processed;
         }
     }
+    addShake(amount) {
+        this.shake = Math.min(GameConfig.feedback.shakeMax, this.shake + amount);
+    }
+    spawnParticles(x, y, count, color) {
+        let spawned = 0;
+        for (let i = 0; i < count; i++) {
+            let p = this.particles.find((q) => !q.active);
+            if (!p) {
+                if (this.particles.length >= GameConfig.feedback.maxParticles) {
+                    return;
+                }
+                p = { x: 0, y: 0, vx: 0, vy: 0, age: 0, life: 1, size: 3, color, active: false };
+                this.particles.push(p);
+            }
+            const angle = this.random() * Math.PI * 2;
+            const speed = 90 + this.random() * 160;
+            p.x = x;
+            p.y = y;
+            p.vx = Math.cos(angle) * speed;
+            p.vy = Math.sin(angle) * speed;
+            p.age = 0;
+            p.life = GameConfig.feedback.particleLife * (0.7 + this.random() * 0.6);
+            p.size = 2.5 + this.random() * 3;
+            p.color = color;
+            p.active = true;
+            spawned++;
+        }
+        void spawned;
+    }
     updateEffects(dt) {
         if (this.rejectFlash > 0) {
             this.rejectFlash = Math.max(0, this.rejectFlash - dt);
         }
+        if (this.flash > 0) {
+            this.flash = Math.max(0, this.flash - dt);
+        }
+        if (this.shake > 0) {
+            this.shake = Math.max(0, this.shake - GameConfig.feedback.shakeDecay * dt * Math.max(1, this.shake * 0.2));
+        }
+        // Particles keep animating only while running, so pause freezes them too.
+        if (this.state === 'RUNNING' || this.state === 'RESULT' || this.state === 'HOME') {
+            for (const p of this.particles) {
+                if (!p.active) {
+                    continue;
+                }
+                p.age += dt;
+                if (p.age >= p.life) {
+                    p.active = false;
+                    continue;
+                }
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.vx *= 0.92;
+                p.vy *= 0.92;
+            }
+        }
         for (let i = this.explosionFx.length - 1; i >= 0; i--) {
-            this.explosionFx[i].age += dt;
+            if (this.state !== 'PAUSED') {
+                this.explosionFx[i].age += dt;
+            }
             if (this.explosionFx[i].age >= this.explosionFx[i].life) {
                 this.explosionFx.splice(i, 1);
             }
         }
         for (let i = this.deathFx.length - 1; i >= 0; i--) {
-            this.deathFx[i].age += dt;
+            if (this.state !== 'PAUSED') {
+                this.deathFx[i].age += dt;
+            }
             if (this.deathFx[i].age >= this.deathFx[i].life) {
                 this.deathFx.splice(i, 1);
             }
         }
-        if (this.state !== 'RUNNING') {
+        if (this.state !== 'RUNNING' && this.state !== 'PAUSED') {
             for (const wave of this.shockwaves) {
                 wave.update(dt);
             }
         }
+        else if (this.state === 'PAUSED') {
+            // frozen
+        }
+    }
+}
+function colorFor(type) {
+    switch (type) {
+        case 'ARMORED': return GameConfig.colors.armored;
+        case 'BOMBER': return GameConfig.colors.bomber;
+        default: return GameConfig.colors.danger;
     }
 }
 
@@ -691,12 +1249,12 @@ exports.CollisionManager = CollisionManager;
 };
 __factories["assets/scripts/gameplay/EnemyManager.js"] = function (module, exports) {
 const { GameConfig } = __require("assets/scripts/core/GameConfig.js");
+const { DifficultySystem } = __require("assets/scripts/systems/DifficultySystem.js");
 const { createEnemy, resetEnemy } = __require("assets/scripts/gameplay/Enemy.js");
 const TYPES = ['NORMAL', 'RUSHER', 'ARMORED', 'BOMBER'];
 /**
  * Spawns, stores and recycles enemies.
- * Stage 1 uses a fixed spawn interval and a fixed type mix, with a cap on
- * alive enemies. Difficulty scaling belongs to stage 2.
+ * Interval, alive cap and type mix come from DifficultySystem each frame.
  */
 class EnemyManager {
     constructor(random = Math.random) {
@@ -734,8 +1292,8 @@ class EnemyManager {
         return enemy;
     }
     /** Spawns one enemy just outside a random visible edge. */
-    spawnAtEdge(halfWidth, halfHeight) {
-        const type = this.pickType();
+    spawnAtEdge(halfWidth, halfHeight, weights) {
+        const type = this.pickType(weights);
         const radius = GameConfig.enemies[type].radius;
         const margin = GameConfig.spawn.margin + radius;
         const side = Math.floor(this.random() * 4);
@@ -760,24 +1318,24 @@ class EnemyManager {
         return this.spawn(type, x, y);
     }
     /** Advances the spawn timer. Returns the enemies spawned this frame. */
-    updateSpawning(dt, halfWidth, halfHeight) {
+    updateSpawning(dt, halfWidth, halfHeight, interval, maxAlive, weights) {
         const spawned = [];
         this.spawnTimer -= dt;
         let guard = 0;
         while (this.spawnTimer <= 0 && guard < 4) {
             guard++;
-            this.spawnTimer += GameConfig.spawn.interval;
-            if (this.aliveCount < GameConfig.spawn.maxAlive) {
-                spawned.push(this.spawnAtEdge(halfWidth, halfHeight));
+            this.spawnTimer += interval;
+            if (this.aliveCount < maxAlive) {
+                spawned.push(this.spawnAtEdge(halfWidth, halfHeight, weights));
             }
         }
         if (this.spawnTimer <= 0) {
-            this.spawnTimer = GameConfig.spawn.interval;
+            this.spawnTimer = interval;
         }
         return spawned;
     }
     /** Moves every alive enemy straight toward the core. */
-    move(dt, coreX, coreY) {
+    move(dt, coreX, coreY, speedMultiplier = 1) {
         for (const enemy of this.enemies) {
             if (!enemy.alive) {
                 continue;
@@ -788,7 +1346,7 @@ class EnemyManager {
             if (dist <= 0.0001) {
                 continue;
             }
-            const step = Math.min(dist, enemy.speed * dt);
+            const step = Math.min(dist, enemy.speed * speedMultiplier * dt);
             enemy.x += (dx / dist) * step;
             enemy.y += (dy / dist) * step;
             if (enemy.hitFlash > 0) {
@@ -818,8 +1376,8 @@ class EnemyManager {
         }
         this.enemies.length = write;
     }
-    pickType() {
-        const weights = GameConfig.spawn.weights;
+    pickType(override) {
+        const weights = override !== null && override !== void 0 ? override : DifficultySystem.at(0).weights;
         let total = 0;
         for (const type of TYPES) {
             total += weights[type];
@@ -836,6 +1394,39 @@ class EnemyManager {
 }
 
 exports.EnemyManager = EnemyManager;
+};
+__factories["assets/scripts/systems/DifficultySystem.js"] = function (module, exports) {
+const { GameConfig } = __require("assets/scripts/core/GameConfig.js");
+/** Difficulty by survival time, following task book 2.6, with caps. */
+class DifficultySystem {
+    static at(time) {
+        const phases = GameConfig.difficulty.phases;
+        let index = 0;
+        for (let i = 0; i < phases.length; i++) {
+            if (time >= phases[i].from) {
+                index = i;
+            }
+        }
+        const phase = phases[index];
+        const overloadStart = phases[phases.length - 1].from;
+        const over = Math.max(0, time - overloadStart);
+        const d = GameConfig.difficulty;
+        const interval = Math.max(d.minInterval, phase.interval * (1 - d.overloadIntervalDecayPerSecond * over));
+        const maxAlive = Math.min(GameConfig.spawn.hardMaxAlive, Math.floor(phase.maxAlive + d.overloadMaxAlivePerSecond * over));
+        const speedMultiplier = Math.min(d.maxSpeedMultiplier, 1 + d.overloadSpeedPerSecond * over);
+        return {
+            phaseIndex: index,
+            name: phase.name,
+            interval,
+            maxAlive,
+            speedMultiplier,
+            weights: phase.weights,
+            overload: index === phases.length - 1,
+        };
+    }
+}
+
+exports.DifficultySystem = DifficultySystem;
 };
 __factories["assets/scripts/gameplay/Enemy.js"] = function (module, exports) {
 const { GameConfig } = __require("assets/scripts/core/GameConfig.js");
@@ -955,35 +1546,40 @@ const { GameConfig } = __require("assets/scripts/core/GameConfig.js");
  * One expanding shockwave centered on the core.
  * The visual ring radius and the hit radius are the same value.
  * Each enemy can be damaged at most once by one shockwave.
+ * targetRadius depends on the charge when the shot was released.
  */
 class Shockwave {
-    constructor() {
+    constructor(targetRadius = GameConfig.shockwave.maxRadius, charge = 1, damage = GameConfig.shockwave.baseDamage) {
         this.age = 0;
         this.radius = 0;
         this.active = true;
         this.hitIds = new Set();
+        this.targetRadius = Math.max(1, Math.min(GameConfig.shockwave.maxRadius, targetRadius));
+        this.charge = charge;
+        this.damage = damage;
+        // Constant expansion speed: smaller waves finish sooner.
+        this.expandTime = GameConfig.shockwave.expandTime * (this.targetRadius / GameConfig.shockwave.maxRadius);
     }
     get maxRadius() {
-        return GameConfig.shockwave.maxRadius;
+        return this.targetRadius;
     }
     /** True while the ring is still expanding and can hit enemies. */
     get expanding() {
-        return this.age < GameConfig.shockwave.expandTime;
+        return this.age < this.expandTime;
     }
     /** 1 at release, 0 when the fade ends. */
     get alpha() {
-        const { expandTime, fadeTime } = GameConfig.shockwave;
-        if (this.age <= expandTime) {
+        const fadeTime = GameConfig.shockwave.fadeTime;
+        if (this.age <= this.expandTime) {
             return 1;
         }
-        return Math.max(0, 1 - (this.age - expandTime) / fadeTime);
+        return Math.max(0, 1 - (this.age - this.expandTime) / fadeTime);
     }
     update(dt) {
         this.age += dt;
-        const { expandTime, fadeTime, maxRadius } = GameConfig.shockwave;
-        const t = Math.min(1, this.age / expandTime);
-        this.radius = maxRadius * t;
-        if (this.age >= expandTime + fadeTime) {
+        const t = Math.min(1, this.age / this.expandTime);
+        this.radius = this.targetRadius * t;
+        if (this.age >= this.expandTime + GameConfig.shockwave.fadeTime) {
             this.active = false;
         }
     }
@@ -996,6 +1592,179 @@ class Shockwave {
 }
 
 exports.Shockwave = Shockwave;
+};
+__factories["assets/scripts/systems/ScoreSystem.js"] = function (module, exports) {
+const { GameConfig } = __require("assets/scripts/core/GameConfig.js");
+/** Score for the current round. Best score is kept in memory only (saving is stage 3). */
+class ScoreSystem {
+    constructor() {
+        this.score = 0;
+        this.survivalBonus = 0;
+    }
+    reset() {
+        this.score = 0;
+        this.survivalBonus = 0;
+    }
+    /** Adds score for one kill. Returns the points added. */
+    addKill(type, fromChain, comboMultiplier) {
+        const base = GameConfig.enemies[type].score + (fromChain ? GameConfig.score.chainBonus : 0);
+        const points = Math.round(base * comboMultiplier);
+        this.score += points;
+        return points;
+    }
+    addSurvivalBonus(survivalTime) {
+        this.survivalBonus = Math.floor(Math.max(0, survivalTime)) * GameConfig.score.survivalPerSecond;
+        this.score += this.survivalBonus;
+        return this.survivalBonus;
+    }
+}
+
+exports.ScoreSystem = ScoreSystem;
+};
+__factories["assets/scripts/systems/ToneSynth.js"] = function (module, exports) {
+class ToneSynth {
+    constructor() {
+        this.enabled = true;
+        this.ctx = null;
+        this.tried = false;
+    }
+    get available() {
+        return this.context() !== null;
+    }
+    /** Call from a user gesture so the audio context may start. */
+    unlock() {
+        const ctx = this.context();
+        if (ctx && ctx.state === 'suspended' && ctx.resume) {
+            ctx.resume().catch(() => undefined);
+        }
+    }
+    play(name, pitch = 1) {
+        if (!this.enabled) {
+            return;
+        }
+        const ctx = this.context();
+        if (!ctx) {
+            return;
+        }
+        try {
+            switch (name) {
+                case 'charge':
+                    this.tone(ctx, 'sine', 220 * pitch, 440 * pitch, 0.18, 0.05);
+                    break;
+                case 'fire':
+                    this.tone(ctx, 'sawtooth', 520 * pitch, 140, 0.22, 0.08);
+                    break;
+                case 'kill':
+                    this.tone(ctx, 'triangle', 880, 1320, 0.08, 0.06);
+                    break;
+                case 'armor':
+                    this.tone(ctx, 'square', 300, 180, 0.14, 0.05);
+                    break;
+                case 'explosion':
+                    this.tone(ctx, 'sawtooth', 160, 40, 0.32, 0.12);
+                    break;
+                case 'combo':
+                    this.tone(ctx, 'sine', 660 * pitch, 990 * pitch, 0.2, 0.07);
+                    break;
+                case 'hurt':
+                    this.tone(ctx, 'square', 200, 70, 0.28, 0.1);
+                    break;
+                case 'gameover':
+                    this.tone(ctx, 'triangle', 400, 60, 0.8, 0.1);
+                    break;
+                case 'button':
+                    this.tone(ctx, 'sine', 600, 600, 0.06, 0.05);
+                    break;
+            }
+        }
+        catch (_a) {
+            // Audio failures must never break the game.
+        }
+    }
+    tone(ctx, type, from, to, duration, volume) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t = ctx.currentTime;
+        osc.type = type;
+        osc.frequency.setValueAtTime(from, t);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + duration);
+        gain.gain.setValueAtTime(volume, t);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + duration + 0.02);
+    }
+    context() {
+        if (this.ctx || this.tried) {
+            return this.ctx;
+        }
+        this.tried = true;
+        const g = globalThis;
+        const Ctor = g.AudioContext || g.webkitAudioContext;
+        if (Ctor) {
+            try {
+                this.ctx = new Ctor();
+            }
+            catch (_a) {
+                this.ctx = null;
+            }
+        }
+        return this.ctx;
+    }
+}
+
+exports.ToneSynth = ToneSynth;
+};
+__factories["assets/scripts/ui/Screens.js"] = function (module, exports) {
+class Screens {
+    constructor() {
+        /** Pause screen is asking to confirm restart. */
+        this.confirmRestart = false;
+    }
+    buttons(state, soundEnabled) {
+        switch (state) {
+            case 'HOME':
+                return [
+                    { id: 'start', label: '开始游戏', x: 0, y: -190, w: 300, h: 96 },
+                    { id: 'sound', label: soundEnabled ? '音效 开' : '音效 关', x: 0, y: -320, w: 200, h: 64 },
+                ];
+            case 'RUNNING':
+                return [
+                    { id: 'pause', label: 'II', x: 296, y: 556, w: 72, h: 72, icon: true },
+                ];
+            case 'PAUSED':
+                if (this.confirmRestart) {
+                    return [
+                        { id: 'restart', label: '确认重新开始', x: 0, y: -40, w: 320, h: 88 },
+                        { id: 'resume', label: '取消', x: 0, y: -160, w: 320, h: 88 },
+                    ];
+                }
+                return [
+                    { id: 'resume', label: '继续游戏', x: 0, y: 20, w: 320, h: 88 },
+                    { id: 'restart', label: '重新开始', x: 0, y: -100, w: 320, h: 88 },
+                    { id: 'home', label: '返回首页', x: 0, y: -220, w: 320, h: 88 },
+                    { id: 'sound', label: soundEnabled ? '音效 开' : '音效 关', x: 0, y: -340, w: 200, h: 64 },
+                ];
+            case 'RESULT':
+                return [
+                    { id: 'again', label: '再来一局', x: 0, y: -230, w: 320, h: 92 },
+                    { id: 'home', label: '返回首页', x: 0, y: -350, w: 320, h: 84 },
+                ];
+        }
+        return [];
+    }
+    hit(state, soundEnabled, x, y) {
+        for (const b of this.buttons(state, soundEnabled)) {
+            if (Math.abs(x - b.x) <= b.w / 2 && Math.abs(y - b.y) <= b.h / 2) {
+                return b.id;
+            }
+        }
+        return null;
+    }
+}
+
+exports.Screens = Screens;
 };
 __require("preview/preview-main.js");
 })();

@@ -1,7 +1,11 @@
 /**
- * Round states used by stage 1. Home, pause and result screens are stage 2.
- * READY: waiting for the first tap, which starts the round.
+ * Screens / states.
+ * HOME: title screen with the start button.
  * RUNNING: the round is being played.
- * GAME_OVER: the core reached 0 HP. The next tap starts a new round.
+ * PAUSED: the round is frozen (pause button or app went to background).
+ * RESULT: the core reached 0 HP; shows the round summary.
  */
-export type RoundState = 'READY' | 'RUNNING' | 'GAME_OVER';
+export type GameState = 'HOME' | 'RUNNING' | 'PAUSED' | 'RESULT';
+
+/** Stage 1 name kept as an alias. */
+export type RoundState = GameState;

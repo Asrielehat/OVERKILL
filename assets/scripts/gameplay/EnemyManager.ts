@@ -1,4 +1,5 @@
 import { EnemyType, GameConfig } from '../core/GameConfig';
+import { DifficultySystem } from "../systems/DifficultySystem";
 import { createEnemy, Enemy, resetEnemy } from './Enemy';
 
 export type RandomFn = () => number;
@@ -7,8 +8,7 @@ const TYPES: EnemyType[] = ['NORMAL', 'RUSHER', 'ARMORED', 'BOMBER'];
 
 /**
  * Spawns, stores and recycles enemies.
- * Stage 1 uses a fixed spawn interval and a fixed type mix, with a cap on
- * alive enemies. Difficulty scaling belongs to stage 2.
+ * Interval, alive cap and type mix come from DifficultySystem each frame.
  */
 export class EnemyManager {
     readonly enemies: Enemy[] = [];
@@ -53,8 +53,8 @@ export class EnemyManager {
     }
 
     /** Spawns one enemy just outside a random visible edge. */
-    spawnAtEdge(halfWidth: number, halfHeight: number): Enemy {
-        const type = this.pickType();
+    spawnAtEdge(halfWidth: number, halfHeight: number, weights?: Record<EnemyType, number>): Enemy {
+        const type = this.pickType(weights);
         const radius = GameConfig.enemies[type].radius;
         const margin = GameConfig.spawn.margin + radius;
         const side = Math.floor(this.random() * 4);
@@ -77,25 +77,32 @@ export class EnemyManager {
     }
 
     /** Advances the spawn timer. Returns the enemies spawned this frame. */
-    updateSpawning(dt: number, halfWidth: number, halfHeight: number): Enemy[] {
+    updateSpawning(
+        dt: number,
+        halfWidth: number,
+        halfHeight: number,
+        interval: number,
+        maxAlive: number,
+        weights: Record<EnemyType, number>,
+    ): Enemy[] {
         const spawned: Enemy[] = [];
         this.spawnTimer -= dt;
         let guard = 0;
         while (this.spawnTimer <= 0 && guard < 4) {
             guard++;
-            this.spawnTimer += GameConfig.spawn.interval;
-            if (this.aliveCount < GameConfig.spawn.maxAlive) {
-                spawned.push(this.spawnAtEdge(halfWidth, halfHeight));
+            this.spawnTimer += interval;
+            if (this.aliveCount < maxAlive) {
+                spawned.push(this.spawnAtEdge(halfWidth, halfHeight, weights));
             }
         }
         if (this.spawnTimer <= 0) {
-            this.spawnTimer = GameConfig.spawn.interval;
+            this.spawnTimer = interval;
         }
         return spawned;
     }
 
     /** Moves every alive enemy straight toward the core. */
-    move(dt: number, coreX: number, coreY: number): void {
+    move(dt: number, coreX: number, coreY: number, speedMultiplier = 1): void {
         for (const enemy of this.enemies) {
             if (!enemy.alive) {
                 continue;
@@ -106,7 +113,7 @@ export class EnemyManager {
             if (dist <= 0.0001) {
                 continue;
             }
-            const step = Math.min(dist, enemy.speed * dt);
+            const step = Math.min(dist, enemy.speed * speedMultiplier * dt);
             enemy.x += (dx / dist) * step;
             enemy.y += (dy / dist) * step;
             if (enemy.hitFlash > 0) {
@@ -138,8 +145,8 @@ export class EnemyManager {
         this.enemies.length = write;
     }
 
-    private pickType(): EnemyType {
-        const weights = GameConfig.spawn.weights;
+    private pickType(override?: Record<EnemyType, number>): EnemyType {
+        const weights = override ?? DifficultySystem.at(0).weights;
         let total = 0;
         for (const type of TYPES) {
             total += weights[type];

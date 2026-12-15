@@ -1,43 +1,79 @@
 import { EnemyType, GameConfig } from '../core/GameConfig';
 import { EventManager } from '../core/EventManager';
-import { RoundState } from '../core/GameState';
+import { GameState } from '../core/GameState';
+import { ComboSystem } from './ComboSystem';
 import { CollisionManager } from './CollisionManager';
 import { Enemy } from './Enemy';
 import { EnemyManager, RandomFn } from './EnemyManager';
 import { ChainQueue, DeathFx, ExplosionFx } from './Explosion';
 import { PlayerCore } from './PlayerCore';
 import { Shockwave } from './Shockwave';
+import { DifficultySystem, DifficultySnapshot } from '../systems/DifficultySystem';
+import { ScoreSystem } from '../systems/ScoreSystem';
 
 export type DamageSource = 'shockwave' | 'explosion';
 
 export interface GameEvents extends Record<string, unknown> {
     roundStart: { round: number };
-    shockwave: { radius: number };
-    tapRejected: { cooldownLeft: number };
+    chargeStart: Record<string, never>;
+    chargeCancel: Record<string, never>;
+    shockwave: { radius: number; charge: number };
+    pressRejected: { cooldownLeft: number };
     enemyHit: { enemy: Enemy; source: DamageSource; damage: number };
-    enemyKilled: { type: EnemyType; x: number; y: number; source: DamageSource };
+    enemyKilled: { type: EnemyType; x: number; y: number; source: DamageSource; combo: number; points: number };
     explosion: { x: number; y: number; radius: number };
     split: { x: number; y: number; children: Enemy[] };
+    comboThreshold: { combo: number; label: string };
     coreHit: { hp: number; enemyType: EnemyType };
-    gameOver: { round: number; survivalTime: number };
+    phaseChange: { phaseIndex: number; name: string };
+    pause: Record<string, never>;
+    resume: Record<string, never>;
+    gameOver: { round: number; survivalTime: number; score: number; maxCombo: number };
+    stateChange: { state: GameState };
 }
 
-export type TapResult = 'started' | 'shockwave' | 'cooldown' | 'restarted' | 'ignored';
+export type PressResult = 'charging' | 'cooldown' | 'ignored';
+export type ReleaseResult = 'shockwave' | 'cancelled' | 'ignored';
+
+export interface Particle {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    age: number;
+    life: number;
+    size: number;
+    color: string;
+    active: boolean;
+}
+
+export interface RoundResult {
+    score: number;
+    bestScore: number;
+    isNewBest: boolean;
+    survivalTime: number;
+    maxCombo: number;
+    survivalBonus: number;
+}
 
 /**
- * Engine-independent stage 1 rules: core, enemies, shockwave, explosions,
- * splits, chain queue, HP and death. The Cocos view (boot/Boot.ts) and the
- * browser preview (preview/) both drive this class and only draw its state.
+ * Engine-independent rules: core, enemies, hold-to-charge / release-to-fire
+ * shockwave, explosions, splits, chain queue, HP, score, combo, difficulty,
+ * pause and screens. The Cocos view (boot/Boot.ts) and the browser preview
+ * (preview/) both drive this class and only draw its state.
  */
 export class GameSimulation {
     readonly events = new EventManager<GameEvents>();
     readonly core = new PlayerCore();
     readonly enemyManager: EnemyManager;
+    readonly combo = new ComboSystem();
+    readonly scoring = new ScoreSystem();
     readonly shockwaves: Shockwave[] = [];
     readonly explosionFx: ExplosionFx[] = [];
     readonly deathFx: DeathFx[] = [];
+    readonly particles: Particle[] = [];
 
-    state: RoundState = 'READY';
+    state: GameState = 'HOME';
     round = 0;
     survivalTime = 0;
     cooldownLeft = 0;
@@ -45,14 +81,31 @@ export class GameSimulation {
     halfWidth = GameConfig.design.width / 2;
     halfHeight = GameConfig.design.height / 2;
 
-    /** Chain events resolved during the last update, for diagnostics. */
+    /** True while the pointer is held and charging. */
+    charging = false;
+    /** Seconds the current charge has been held. */
+    chargeTime = 0;
+    /** Pointer is down but charging is blocked (e.g. pressed during cooldown). */
+    private pointerDown = false;
+    private pressBlocked = false;
+
+    /** Best score this session. Not saved (saving is stage 3). */
+    bestScore = 0;
+    lastResult: RoundResult | null = null;
+    phaseIndex = 0;
+
+    shake = 0;
+    flash = 0;
+    flashColor = GameConfig.colors.energy as string;
+
     lastFrameChainEvents = 0;
-    /** Largest number of chain events resolved in one frame this round. */
     maxFrameChainEvents = 0;
 
     private readonly chain = new ChainQueue();
+    private random: RandomFn;
 
     constructor(random: RandomFn = Math.random) {
+        this.random = random;
         this.enemyManager = new EnemyManager(random);
     }
 
@@ -60,12 +113,33 @@ export class GameSimulation {
         return this.enemyManager.enemies;
     }
 
-    /** 0 when a tap can fire, 1 right after firing. */
-    get cooldownRatio(): number {
-        return Math.max(0, Math.min(1, this.cooldownLeft / GameConfig.shockwave.tapCooldown));
+    get score(): number {
+        return this.scoring.score;
     }
 
-    /** Visible half extents, used to spawn enemies outside the screen. */
+    get difficulty(): DifficultySnapshot {
+        return DifficultySystem.at(this.survivalTime);
+    }
+
+    /** 0..1 charge progress. */
+    get chargeRatio(): number {
+        if (!this.charging) {
+            return 0;
+        }
+        return Math.max(0, Math.min(1, this.chargeTime / GameConfig.charge.fullTime));
+    }
+
+    /** Radius the shockwave would reach if released now. */
+    get chargeRadius(): number {
+        const { minRadius } = GameConfig.charge;
+        return minRadius + (GameConfig.shockwave.maxRadius - minRadius) * this.chargeRatio;
+    }
+
+    /** 0 when ready, 1 right after firing. */
+    get cooldownRatio(): number {
+        return Math.max(0, Math.min(1, this.cooldownLeft / GameConfig.shockwave.cooldown));
+    }
+
     setBounds(halfWidth: number, halfHeight: number): void {
         if (halfWidth > 0) {
             this.halfWidth = halfWidth;
@@ -75,42 +149,127 @@ export class GameSimulation {
         }
     }
 
+    private setState(state: GameState): void {
+        if (this.state !== state) {
+            this.state = state;
+            this.events.emit('stateChange', { state });
+        }
+    }
+
     startRound(): void {
         this.round++;
-        this.state = 'RUNNING';
         this.survivalTime = 0;
         this.cooldownLeft = 0;
         this.rejectFlash = 0;
+        this.charging = false;
+        this.chargeTime = 0;
+        this.pointerDown = false;
+        this.pressBlocked = false;
         this.core.reset();
         this.enemyManager.reset();
+        this.combo.reset();
+        this.scoring.reset();
         this.shockwaves.length = 0;
         this.explosionFx.length = 0;
         this.deathFx.length = 0;
         this.chain.clear();
+        for (const p of this.particles) {
+            p.active = false;
+        }
+        this.shake = 0;
+        this.flash = 0;
+        this.phaseIndex = 0;
         this.lastFrameChainEvents = 0;
         this.maxFrameChainEvents = 0;
+        this.lastResult = null;
+        this.setState('RUNNING');
         this.events.emit('roundStart', { round: this.round });
     }
 
-    /** A tap anywhere on screen. */
-    tap(): TapResult {
-        if (this.state === 'READY') {
-            this.startRound();
-            return 'started';
+    goHome(): void {
+        this.cancelCharge();
+        this.setState('HOME');
+    }
+
+    pause(): void {
+        if (this.state !== 'RUNNING') {
+            return;
         }
-        if (this.state === 'GAME_OVER') {
-            this.startRound();
-            return 'restarted';
+        this.cancelCharge();
+        this.setState('PAUSED');
+        this.events.emit('pause', {});
+    }
+
+    resume(): void {
+        if (this.state !== 'PAUSED') {
+            return;
         }
+        this.setState('RUNNING');
+        this.events.emit('resume', {});
+    }
+
+    /** App went to background: pause a running round, drop any charge. */
+    onBackground(): void {
+        this.cancelCharge();
+        if (this.state === 'RUNNING') {
+            this.pause();
+        }
+    }
+
+    /** Pointer pressed on the play area. Starts charging; never fires. */
+    press(): PressResult {
+        if (this.state !== 'RUNNING') {
+            return 'ignored';
+        }
+        this.pointerDown = true;
         if (this.cooldownLeft > 0) {
+            this.pressBlocked = true;
             this.rejectFlash = GameConfig.feedback.rejectTime;
-            this.events.emit('tapRejected', { cooldownLeft: this.cooldownLeft });
+            this.events.emit('pressRejected', { cooldownLeft: this.cooldownLeft });
             return 'cooldown';
         }
-        this.shockwaves.push(new Shockwave());
-        this.cooldownLeft = GameConfig.shockwave.tapCooldown;
-        this.events.emit('shockwave', { radius: 0 });
+        this.pressBlocked = false;
+        this.charging = true;
+        this.chargeTime = 0;
+        this.events.emit('chargeStart', {});
+        return 'charging';
+    }
+
+    /** Pointer released on the play area. Fires with the current charge. */
+    release(): ReleaseResult {
+        const wasDown = this.pointerDown;
+        this.pointerDown = false;
+        if (!wasDown || this.state !== 'RUNNING' || !this.charging) {
+            this.charging = false;
+            this.chargeTime = 0;
+            this.pressBlocked = false;
+            return 'ignored';
+        }
+        if (this.chargeTime < GameConfig.charge.minHoldTime) {
+            this.charging = false;
+            this.chargeTime = 0;
+            return 'ignored';
+        }
+        const charge = this.chargeRatio;
+        const radius = this.chargeRadius;
+        this.charging = false;
+        this.chargeTime = 0;
+        this.shockwaves.push(new Shockwave(radius, charge, GameConfig.shockwave.baseDamage));
+        this.cooldownLeft = GameConfig.shockwave.cooldown;
+        this.events.emit('shockwave', { radius, charge });
         return 'shockwave';
+    }
+
+    /** Pointer cancelled (touchcancel, lost focus). Drops the charge without firing. */
+    cancelCharge(): void {
+        const wasCharging = this.charging;
+        this.charging = false;
+        this.chargeTime = 0;
+        this.pointerDown = false;
+        this.pressBlocked = false;
+        if (wasCharging) {
+            this.events.emit('chargeCancel', {});
+        }
     }
 
     update(deltaTime: number): void {
@@ -121,11 +280,30 @@ export class GameSimulation {
         }
 
         this.survivalTime += dt;
-        this.cooldownLeft = Math.max(0, this.cooldownLeft - dt);
-        this.core.update(dt);
+        const diff = this.difficulty;
+        if (diff.phaseIndex !== this.phaseIndex) {
+            this.phaseIndex = diff.phaseIndex;
+            this.events.emit('phaseChange', { phaseIndex: diff.phaseIndex, name: diff.name });
+        }
 
-        this.enemyManager.updateSpawning(dt, this.halfWidth, this.halfHeight);
-        this.enemyManager.move(dt, this.core.x, this.core.y);
+        const cooldownBefore = this.cooldownLeft;
+        this.cooldownLeft = Math.max(0, this.cooldownLeft - dt);
+        // A press during cooldown starts charging once the cooldown ends, if still held.
+        if (this.pointerDown && this.pressBlocked && cooldownBefore > 0 && this.cooldownLeft === 0) {
+            this.pressBlocked = false;
+            this.charging = true;
+            this.chargeTime = 0;
+            this.events.emit('chargeStart', {});
+        }
+        if (this.charging) {
+            this.chargeTime += dt;
+        }
+
+        this.core.update(dt);
+        this.combo.update(dt);
+
+        this.enemyManager.updateSpawning(dt, this.halfWidth, this.halfHeight, diff.interval, diff.maxAlive, diff.weights);
+        this.enemyManager.move(dt, this.core.x, this.core.y, diff.speedMultiplier);
         this.checkCoreContacts();
 
         this.updateShockwaves(dt);
@@ -133,10 +311,33 @@ export class GameSimulation {
         this.enemyManager.collectDead();
 
         if (this.core.dead) {
-            this.state = 'GAME_OVER';
-            this.chain.clear();
-            this.events.emit('gameOver', { round: this.round, survivalTime: this.survivalTime });
+            this.finishRound();
         }
+    }
+
+    private finishRound(): void {
+        this.cancelCharge();
+        this.chain.clear();
+        const bonus = this.scoring.addSurvivalBonus(this.survivalTime);
+        const isNewBest = this.scoring.score > this.bestScore;
+        if (isNewBest) {
+            this.bestScore = this.scoring.score;
+        }
+        this.lastResult = {
+            score: this.scoring.score,
+            bestScore: this.bestScore,
+            isNewBest,
+            survivalTime: this.survivalTime,
+            maxCombo: this.combo.maxCount,
+            survivalBonus: bonus,
+        };
+        this.setState('RESULT');
+        this.events.emit('gameOver', {
+            round: this.round,
+            survivalTime: this.survivalTime,
+            score: this.scoring.score,
+            maxCombo: this.combo.maxCount,
+        });
     }
 
     /** Debug/test helper: place an enemy directly. */
@@ -162,7 +363,7 @@ export class GameSimulation {
                 }
                 if (CollisionManager.shockwaveReached(enemy, this.core.x, this.core.y, wave.radius)) {
                     wave.markHit(enemy.id);
-                    this.damageEnemy(enemy, GameConfig.shockwave.baseDamage, 'shockwave');
+                    this.damageEnemy(enemy, wave.damage, 'shockwave');
                 }
             }
         }
@@ -179,9 +380,9 @@ export class GameSimulation {
                 continue;
             }
             if (CollisionManager.touchesCore(enemy, this.core.x, this.core.y, this.core.radius)) {
-                // Contact consumes the enemy without triggering its death effect.
                 enemy.alive = false;
                 this.core.takeDamage(GameConfig.enemies[enemy.type].contactDamage);
+                this.addShake(GameConfig.feedback.shakeCoreHit);
                 this.events.emit('coreHit', { hp: this.core.hp, enemyType: enemy.type });
                 if (this.core.dead) {
                     return;
@@ -218,15 +419,19 @@ export class GameSimulation {
                 dirX: dx / len,
                 dirY: dy / len,
             });
-            this.events.emit('enemyKilled', { type: enemy.type, x: enemy.x, y: enemy.y, source });
+            const label = this.combo.addKill();
+            const points = this.scoring.addKill(enemy.type, source === 'explosion', this.combo.multiplier);
+            this.spawnParticles(enemy.x, enemy.y, GameConfig.feedback.particlesPerDeath, colorFor(enemy.type));
+            this.addShake(GameConfig.feedback.shakeKill);
+            this.events.emit('enemyKilled', { type: enemy.type, x: enemy.x, y: enemy.y, source, combo: this.combo.count, points });
+            if (label) {
+                this.flash = GameConfig.feedback.flashTime;
+                this.flashColor = GameConfig.colors.combo;
+                this.events.emit('comboThreshold', { combo: this.combo.count, label });
+            }
         }
     }
 
-    /**
-     * Drains death effects iteratively. At most maxEventsPerFrame events run per
-     * frame; the rest wait for the next frame. hardEventCapPerFrame is a final
-     * guard against an unbounded queue.
-     */
     private resolveChain(): void {
         let processed = 0;
         const budget = GameConfig.chain.maxEventsPerFrame;
@@ -256,8 +461,9 @@ export class GameSimulation {
                     age: 0,
                     life: GameConfig.explosion.visualTime,
                 });
+                this.spawnParticles(event.x, event.y, GameConfig.feedback.particlesPerExplosion, GameConfig.colors.bomber);
+                this.addShake(GameConfig.feedback.shakeExplosion);
                 this.events.emit('explosion', { x: event.x, y: event.y, radius: event.radius });
-                // Snapshot the list: newly spawned children are handled by later events.
                 const targets = this.enemyManager.enemies.slice();
                 for (const target of targets) {
                     if (target.alive && CollisionManager.inExplosion(target, event.x, event.y, event.radius)) {
@@ -274,8 +480,6 @@ export class GameSimulation {
                     const x = event.x + perpX * side * GameConfig.split.offset;
                     const y = event.y + perpY * side * GameConfig.split.offset;
                     const child = this.enemyManager.spawn('NORMAL', x, y, true);
-                    // The wave that killed the parent has already passed this spot;
-                    // do not let it erase the children on the same expansion.
                     for (const wave of this.shockwaves) {
                         wave.markHit(child.id);
                     }
@@ -290,26 +494,94 @@ export class GameSimulation {
         }
     }
 
+    private addShake(amount: number): void {
+        this.shake = Math.min(GameConfig.feedback.shakeMax, this.shake + amount);
+    }
+
+    private spawnParticles(x: number, y: number, count: number, color: string): void {
+        let spawned = 0;
+        for (let i = 0; i < count; i++) {
+            let p = this.particles.find((q) => !q.active);
+            if (!p) {
+                if (this.particles.length >= GameConfig.feedback.maxParticles) {
+                    return;
+                }
+                p = { x: 0, y: 0, vx: 0, vy: 0, age: 0, life: 1, size: 3, color, active: false };
+                this.particles.push(p);
+            }
+            const angle = this.random() * Math.PI * 2;
+            const speed = 90 + this.random() * 160;
+            p.x = x;
+            p.y = y;
+            p.vx = Math.cos(angle) * speed;
+            p.vy = Math.sin(angle) * speed;
+            p.age = 0;
+            p.life = GameConfig.feedback.particleLife * (0.7 + this.random() * 0.6);
+            p.size = 2.5 + this.random() * 3;
+            p.color = color;
+            p.active = true;
+            spawned++;
+        }
+        void spawned;
+    }
+
     private updateEffects(dt: number): void {
         if (this.rejectFlash > 0) {
             this.rejectFlash = Math.max(0, this.rejectFlash - dt);
         }
+        if (this.flash > 0) {
+            this.flash = Math.max(0, this.flash - dt);
+        }
+        if (this.shake > 0) {
+            this.shake = Math.max(0, this.shake - GameConfig.feedback.shakeDecay * dt * Math.max(1, this.shake * 0.2));
+        }
+        // Particles keep animating only while running, so pause freezes them too.
+        if (this.state === 'RUNNING' || this.state === 'RESULT' || this.state === 'HOME') {
+            for (const p of this.particles) {
+                if (!p.active) {
+                    continue;
+                }
+                p.age += dt;
+                if (p.age >= p.life) {
+                    p.active = false;
+                    continue;
+                }
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.vx *= 0.92;
+                p.vy *= 0.92;
+            }
+        }
         for (let i = this.explosionFx.length - 1; i >= 0; i--) {
-            this.explosionFx[i].age += dt;
+            if (this.state !== 'PAUSED') {
+                this.explosionFx[i].age += dt;
+            }
             if (this.explosionFx[i].age >= this.explosionFx[i].life) {
                 this.explosionFx.splice(i, 1);
             }
         }
         for (let i = this.deathFx.length - 1; i >= 0; i--) {
-            this.deathFx[i].age += dt;
+            if (this.state !== 'PAUSED') {
+                this.deathFx[i].age += dt;
+            }
             if (this.deathFx[i].age >= this.deathFx[i].life) {
                 this.deathFx.splice(i, 1);
             }
         }
-        if (this.state !== 'RUNNING') {
+        if (this.state !== 'RUNNING' && this.state !== 'PAUSED') {
             for (const wave of this.shockwaves) {
                 wave.update(dt);
             }
+        } else if (this.state === 'PAUSED') {
+            // frozen
         }
+    }
+}
+
+function colorFor(type: EnemyType): string {
+    switch (type) {
+        case 'ARMORED': return GameConfig.colors.armored;
+        case 'BOMBER': return GameConfig.colors.bomber;
+        default: return GameConfig.colors.danger;
     }
 }

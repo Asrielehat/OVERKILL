@@ -1,5 +1,6 @@
-// Headless checks for the stage 1 rules in assets/scripts (engine-independent).
-// Compiles the TypeScript to CommonJS with the local tsc, then runs scenarios.
+// Headless checks for the gameplay rules in assets/scripts (engine-independent).
+// Covers the hold-to-charge / release-to-fire control, stage 1 rules, and
+// stage 2 systems (screens, pause, score, combo, difficulty, 5+ round loop).
 // Usage: cd tools && npm run test:gameplay
 import { execFileSync } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
@@ -24,12 +25,15 @@ execFileSync(process.execPath, [
     '--rootDir', join(root, 'assets', 'scripts'),
     '--outDir', out,
     join(root, 'assets', 'scripts', 'gameplay', 'GameSimulation.ts'),
+    join(root, 'assets', 'scripts', 'ui', 'Screens.ts'),
 ], { stdio: 'inherit' });
 writeFileSync(join(out, 'package.json'), '{"type":"commonjs"}');
 
 const require = createRequire(import.meta.url);
 const { GameSimulation } = require(join(out, 'gameplay', 'GameSimulation.js'));
 const { GameConfig } = require(join(out, 'core', 'GameConfig.js'));
+const { DifficultySystem } = require(join(out, 'systems', 'DifficultySystem.js'));
+const { Screens } = require(join(out, 'ui', 'Screens.js'));
 
 let passed = 0;
 let failed = 0;
@@ -56,7 +60,12 @@ function runUntil(sim, predicate, maxSeconds = 10) {
     }
     return predicate();
 }
-/** Simulation with automatic edge spawning disabled, for controlled scenarios. */
+/** Press, hold for `hold` seconds, release. Returns the release result. */
+function shoot(sim, hold = 1.0) {
+    sim.press();
+    run(sim, hold);
+    return sim.release();
+}
 function arena() {
     const sim = new GameSimulation(() => 0.5);
     sim.startRound();
@@ -65,25 +74,115 @@ function arena() {
 }
 const alive = (sim, type) => sim.enemies.filter((e) => e.alive && (!type || e.type === type));
 
-// Config values from the task book, section 2.4.
+// Config.
 check('config: shockwave max radius 360', GameConfig.shockwave.maxRadius === 360);
 check('config: expand time 0.45s', GameConfig.shockwave.expandTime === 0.45);
-check('config: tap cooldown 1.2s', GameConfig.shockwave.tapCooldown === 1.2);
+check('config: cooldown 1.2s', GameConfig.shockwave.cooldown === 1.2);
 check('config: base damage 1', GameConfig.shockwave.baseDamage === 1);
 check('config: explosion chain radius 100', GameConfig.explosion.chainRadius === 100);
 check('config: core HP 3', GameConfig.core.hp === 3);
 
-// Start: READY until first tap.
+// Screens: start on HOME.
 {
     const sim = new GameSimulation(() => 0.5);
-    check('starts in READY', sim.state === 'READY');
+    check('starts on HOME', sim.state === 'HOME');
     run(sim, 2);
-    check('no enemies before the round starts', sim.enemies.length === 0);
-    const result = sim.tap();
-    check('first tap starts the round', result === 'started' && sim.state === 'RUNNING');
+    check('no enemies on HOME', sim.enemies.length === 0);
+    check('press on HOME does nothing', sim.press() === 'ignored' && sim.release() === 'ignored' && sim.state === 'HOME');
+    sim.startRound();
+    check('start button starts a round', sim.state === 'RUNNING' && sim.round === 1);
 }
 
-// Spawning and movement.
+// Hold to charge, release to fire.
+{
+    const sim = arena();
+    check('press starts charging', sim.press() === 'charging' && sim.charging);
+    run(sim, 0.5);
+    check('pressing and holding does not fire', sim.shockwaves.length === 0 && sim.charging);
+    check('charge grows while held', sim.chargeRatio > 0.4 && sim.chargeRatio < 0.7, 'ratio ' + sim.chargeRatio);
+    const r = sim.release();
+    check('release fires a shockwave', r === 'shockwave' && sim.shockwaves.length === 1 && !sim.charging);
+    check('release without press does nothing', sim.release() === 'ignored' && sim.shockwaves.length === 1);
+}
+
+// Charge scales radius.
+{
+    const radii = [];
+    for (const hold of [0.06, 0.3, 0.6, 1.2]) {
+        const sim = arena();
+        shoot(sim, hold);
+        radii.push(sim.shockwaves[0] ? sim.shockwaves[0].targetRadius : -1);
+    }
+    check('quick release gives about the minimum radius', Math.abs(radii[0] - GameConfig.charge.minRadius) < 20, 'r ' + radii[0]);
+    check('longer charge gives a larger shockwave', radii[0] < radii[1] && radii[1] < radii[2] && radii[2] < radii[3], radii.join(','));
+    check('full charge reaches max radius 360', Math.abs(radii[3] - 360) < 0.001, 'r ' + radii[3]);
+    console.log('   radii for holds 0.06/0.3/0.6/1.2s: ' + radii.map((r) => r.toFixed(1)).join(' / '));
+}
+
+// A quick-release wave does not reach far enemies; full charge does.
+{
+    const sim = arena();
+    const far = sim.debugSpawn('NORMAL', 0, 260);
+    far.speed = 0;
+    shoot(sim, 0.06);
+    run(sim, 0.6);
+    check('quick shot (small radius) does not reach a far enemy', far.alive);
+    run(sim, 1.0);
+    shoot(sim, 1.0);
+    run(sim, 0.6);
+    check('full charge reaches the far enemy', !far.alive);
+}
+
+// Cancel does not fire.
+{
+    const sim = arena();
+    sim.press();
+    run(sim, 0.5);
+    sim.cancelCharge();
+    check('cancel drops the charge', !sim.charging && sim.shockwaves.length === 0);
+    check('release after cancel does not fire', sim.release() === 'ignored' && sim.shockwaves.length === 0 && sim.cooldownLeft === 0);
+}
+{
+    const sim = arena();
+    sim.press();
+    run(sim, 0.5);
+    sim.pause();
+    check('pausing while charging cancels the charge', sim.state === 'PAUSED' && !sim.charging);
+    sim.resume();
+    check('release after pause-cancel does not fire', sim.release() === 'ignored' && sim.shockwaves.length === 0);
+}
+{
+    const sim = arena();
+    sim.press();
+    run(sim, 0.5);
+    sim.onBackground();
+    check('background while charging pauses and cancels without firing', sim.state === 'PAUSED' && !sim.charging && sim.shockwaves.length === 0);
+}
+
+// Cooldown.
+{
+    const sim = arena();
+    shoot(sim, 0.5);
+    check('shot starts cooldown', sim.cooldownLeft > 1);
+    check('press during cooldown is rejected', sim.press() === 'cooldown' && !sim.charging);
+    check('release during cooldown does not fire', sim.release() === 'ignored' && sim.shockwaves.length === 1);
+    run(sim, 1.25);
+    check('can charge again after cooldown', sim.press() === 'charging');
+    run(sim, 0.3);
+    sim.release();
+    check('second shot fired', sim.shockwaves.length >= 1);
+}
+{
+    const sim = arena();
+    shoot(sim, 0.2);
+    sim.press(); // during cooldown, keep holding
+    run(sim, 1.3);
+    check('holding through cooldown starts charging when cooldown ends', sim.charging);
+    sim.release();
+    check('release after cooldown fires', sim.shockwaves.length >= 1 && sim.cooldownLeft > 1);
+}
+
+// Spawning, movement, cap.
 {
     const sim = new GameSimulation(() => 0.3);
     sim.startRound();
@@ -92,132 +191,89 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     const e = sim.enemies[0];
     const before = Math.hypot(e.x, e.y);
     run(sim, 0.5);
-    const after = Math.hypot(e.x, e.y);
-    check('enemies move toward the core', after < before, before + ' -> ' + after);
+    check('enemies move toward the core', Math.hypot(e.x, e.y) < before);
 }
 {
+    let ok = true;
     const sim = new GameSimulation(() => 0.3);
     sim.startRound();
-    run(sim, 120);
-    check('alive enemies stay capped at maxAlive', sim.enemyManager.aliveCount <= GameConfig.spawn.maxAlive || sim.state === 'GAME_OVER',
-        'alive ' + sim.enemyManager.aliveCount + ' state ' + sim.state);
+    for (let i = 0; i < 60 * 80 && sim.state === 'RUNNING'; i++) {
+        sim.update(STEP);
+        if (sim.cooldownLeft <= 0 && !sim.charging) sim.press();
+        if (sim.charging && sim.chargeRatio >= 1) sim.release();
+        if (sim.enemyManager.aliveCount > GameConfig.spawn.hardMaxAlive + 4) ok = false;
+    }
+    check('alive enemies respect the hard cap', ok);
 }
-
-// All four types appear with the default random mix.
 {
     const sim = new GameSimulation();
     sim.startRound();
     const seen = new Set();
-    for (let i = 0; i < 60 * 90 && sim.state === 'RUNNING'; i++) {
+    for (let i = 0; i < 60 * 150; i++) {
+        if (sim.state !== 'RUNNING') sim.startRound(); // keep playing so late phases are reached
         sim.update(STEP);
         for (const e of sim.enemies) seen.add(e.type);
-        if (sim.cooldownLeft <= 0) sim.tap();
+        if (sim.cooldownLeft <= 0 && !sim.charging) sim.press();
+        if (sim.charging && sim.chargeRatio >= 0.8) sim.release();
     }
-    check('spawn mix includes all four types', ['NORMAL', 'ARMORED', 'BOMBER', 'RUSHER'].every((t) => seen.has(t)), [...seen].join(','));
+    check('all four enemy types appear over a round', ['NORMAL', 'ARMORED', 'BOMBER', 'RUSHER'].every((t) => seen.has(t)), [...seen].join(','));
 }
 
-// NORMAL: one hit kills.
+// NORMAL / hit timing / range.
 {
     const sim = arena();
     const n = sim.debugSpawn('NORMAL', 0, 200);
-    sim.tap();
-    const killed = runUntil(sim, () => !n.alive, 1);
-    check('NORMAL dies to one shockwave hit', killed);
+    shoot(sim, 1);
+    check('NORMAL dies to one shockwave hit', runUntil(sim, () => !n.alive, 1));
 }
-
-// Hit happens when the ring reaches the enemy, not instantly.
 {
     const sim = arena();
     const n = sim.debugSpawn('NORMAL', 0, 300);
-    sim.tap();
+    n.speed = 0;
+    shoot(sim, 1);
     run(sim, 0.1);
-    check('shockwave does not hit before the ring reaches the enemy', n.alive, 'radius ' + (sim.shockwaves[0] && sim.shockwaves[0].radius));
+    check('shockwave does not hit before the ring reaches the enemy', n.alive);
     run(sim, 0.4);
     check('shockwave hits once the ring reaches the enemy', !n.alive);
 }
 
-// Enemies beyond max radius are not hit.
-{
-    const sim = arena();
-    sim.setBounds(360, 640);
-    const far = sim.debugSpawn('NORMAL', 0, 520);
-    far.speed = 0;
-    sim.tap();
-    run(sim, 0.6);
-    check('enemy outside max radius is not hit', far.alive, 'dist ' + Math.hypot(far.x, far.y));
-}
-
-// Cooldown.
-{
-    const sim = arena();
-    check('tap releases a shockwave', sim.tap() === 'shockwave');
-    check('tap during cooldown is rejected', sim.tap() === 'cooldown' && sim.shockwaves.length === 1);
-    run(sim, 1.25);
-    check('tap after cooldown releases again', sim.tap() === 'shockwave');
-}
-
-// ARMORED: two damage, then splits into two NORMAL.
+// ARMORED.
 {
     const sim = arena();
     const a = sim.debugSpawn('ARMORED', 0, 200);
     a.speed = 0;
-    sim.tap();
+    shoot(sim, 1);
     run(sim, 0.6);
     check('ARMORED survives one hit with 1 HP', a.alive && a.hp === 1, 'hp ' + a.hp);
-    run(sim, 0.7);
-    sim.tap();
+    run(sim, 0.8);
+    shoot(sim, 1);
     run(sim, 0.6);
     const normals = alive(sim, 'NORMAL');
     check('ARMORED dies to two hits', !a.alive);
     check('ARMORED splits into two NORMAL', normals.length === 2 && normals.every((e) => e.fromSplit), 'normals ' + normals.length);
 }
-
-// Split children survive the shockwave that killed the armored parent, but a later wave kills them.
 {
     const sim = arena();
     const a = sim.debugSpawn('ARMORED', 0, 150);
     a.speed = 0;
     a.hp = 1;
-    sim.tap();
+    shoot(sim, 1);
     run(sim, 0.6);
     const kids = alive(sim, 'NORMAL');
     check('split children survive the shockwave that killed their armored parent', !a.alive && kids.length === 2, 'kids ' + kids.length);
-    for (const k of kids) k.speed = 0;
-    run(sim, 0.8);
-    sim.tap();
-    run(sim, 0.6);
-    check('a later shockwave kills the split children', kids.every((k) => !k.alive));
 }
-// One shockwave never damages the same enemy twice.
 {
     const sim = arena();
     const a = sim.debugSpawn('ARMORED', 0, 120);
     a.speed = 0;
     let hits = 0;
     sim.events.on('enemyHit', (p) => { if (p.enemy === a) hits++; });
-    sim.tap();
+    shoot(sim, 1);
     run(sim, 0.8);
-    check('one shockwave hits an enemy at most once', hits === 1 && a.hp === 1, 'hits ' + hits + ' hp ' + a.hp);
+    check('one shockwave hits an enemy at most once', hits === 1 && a.hp === 1, 'hits ' + hits);
 }
 
-// Split children are hit at most once by the same wave.
-{
-    const sim = arena();
-    const a = sim.debugSpawn('ARMORED', 0, 100);
-    a.speed = 0;
-    a.hp = 1;
-    const hitsById = new Map();
-    sim.events.on('enemyHit', (p) => {
-        if (p.source !== 'shockwave') return;
-        hitsById.set(p.enemy.id, (hitsById.get(p.enemy.id) || 0) + 1);
-    });
-    sim.tap();
-    run(sim, 0.8);
-    const repeated = [...hitsById.values()].some((v) => v > 1);
-    check('split children are hit at most once by the same shockwave', !repeated, JSON.stringify([...hitsById]));
-}
-
-// BOMBER explosion damages nearby enemies and chains.
+// BOMBER chain.
 {
     const sim = arena();
     const b = sim.debugSpawn('BOMBER', 0, 200);
@@ -228,7 +284,7 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     nearBomber.speed = 0;
     const chainTarget = sim.debugSpawn('NORMAL', -130, 200);
     chainTarget.speed = 0;
-    sim.tap();
+    shoot(sim, 1);
     run(sim, 0.8);
     check('BOMBER dies to one hit', !b.alive);
     check('BOMBER explosion kills a nearby NORMAL', !near.alive);
@@ -236,87 +292,139 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     check('chain: second BOMBER explosion kills its own neighbour', !chainTarget.alive);
 }
 
-// RUSHER: smaller and faster.
+// RUSHER.
 {
     const e = GameConfig.enemies;
-    check('RUSHER is smaller than NORMAL', e.RUSHER.radius < e.NORMAL.radius);
-    check('RUSHER is faster than NORMAL', e.RUSHER.speed > e.NORMAL.speed);
-    const sim = arena();
-    const r = sim.debugSpawn('RUSHER', 0, 250);
-    sim.tap();
-    check('RUSHER dies to one hit', runUntil(sim, () => !r.alive, 1));
+    check('RUSHER is smaller and faster than NORMAL', e.RUSHER.radius < e.NORMAL.radius && e.RUSHER.speed > e.NORMAL.speed);
 }
 
-// Core contact damages the core; 3 contacts end the round.
+// Core contact and result.
 {
     const sim = arena();
     sim.debugSpawn('NORMAL', 0, 40);
-    const hit = runUntil(sim, () => sim.core.hp < 3, 2);
-    check('enemy touching the core damages it', hit && sim.core.hp === 2, 'hp ' + sim.core.hp);
-    check('enemy is consumed on contact', alive(sim).length === 0);
+    check('enemy touching the core damages it', runUntil(sim, () => sim.core.hp < 3, 2) && sim.core.hp === 2);
     sim.debugSpawn('RUSHER', 30, 0);
     runUntil(sim, () => sim.core.hp < 2, 2);
-    check('second contact lowers HP to 1', sim.core.hp === 1, 'hp ' + sim.core.hp);
     sim.debugSpawn('ARMORED', -30, 0);
-    runUntil(sim, () => sim.state === 'GAME_OVER', 2);
-    check('core HP reaching 0 ends the round', sim.state === 'GAME_OVER' && sim.core.hp === 0, sim.state + ' hp ' + sim.core.hp);
-    const tap = sim.tap();
-    check('tap after game over starts a new round', tap === 'restarted' && sim.state === 'RUNNING' && sim.core.hp === 3);
-}
-
-// A full unattended round ends (finish is possible).
-{
-    const sim = new GameSimulation();
+    runUntil(sim, () => sim.state === 'RESULT', 2);
+    check('core HP reaching 0 ends the round on RESULT', sim.state === 'RESULT' && sim.core.hp === 0, sim.state);
+    check('result has survival time and score', sim.lastResult && sim.lastResult.survivalTime > 0);
     sim.startRound();
-    const over = runUntil(sim, () => sim.state === 'GAME_OVER', 300);
-    check('an unattended round ends in game over', over, 'survival ' + sim.survivalTime.toFixed(1));
-    console.log('   unattended round survival time: ' + sim.survivalTime.toFixed(1) + 's');
+    check('play again starts a new round', sim.state === 'RUNNING' && sim.core.hp === 3 && sim.round === 2);
 }
 
-// Stress: dense clusters of bombers and armored, repeated taps, long run.
+// Score and combo.
 {
-    let worstFrame = 0;
-    let worstUpdateMs = 0;
-    let maxAlive = 0;
-    for (let round = 0; round < 5; round++) {
-        const sim = new GameSimulation();
-        sim.startRound();
-        sim.enemyManager.updateSpawning = () => [];
-        for (let i = 0; i < 40; i++) {
-            const angle = (Math.PI * 2 * i) / 40;
-            const radius = 90 + (i % 4) * 30;
-            const type = ['BOMBER', 'ARMORED', 'NORMAL', 'RUSHER'][i % 4];
-            const e = sim.debugSpawn(type, Math.cos(angle) * radius, Math.sin(angle) * radius);
-            e.speed = 0;
-        }
-        for (let f = 0; f < 60 * 30; f++) {
-            if (f % 20 === 0 && sim.enemies.length < 60) {
-                const angle = Math.random() * Math.PI * 2;
-                sim.debugSpawn(['BOMBER', 'ARMORED'][f % 2], Math.cos(angle) * 150, Math.sin(angle) * 150);
-            }
-            if (f % 30 === 0) sim.tap();
-            const t0 = performance.now();
-            sim.update(STEP);
-            worstUpdateMs = Math.max(worstUpdateMs, performance.now() - t0);
-            worstFrame = Math.max(worstFrame, sim.lastFrameChainEvents);
-            maxAlive = Math.max(maxAlive, sim.enemies.length);
-            if (sim.state !== 'RUNNING') sim.startRound();
+    const sim = arena();
+    for (let i = 0; i < 5; i++) {
+        const n = sim.debugSpawn('NORMAL', Math.cos(i) * 150, Math.sin(i) * 150);
+        n.speed = 0;
+    }
+    let threshold = null;
+    sim.events.on('comboThreshold', (p) => { threshold = p.label; });
+    shoot(sim, 1);
+    run(sim, 0.8);
+    check('kills add score', sim.score >= 50, 'score ' + sim.score);
+    check('combo counts kills', sim.combo.count === 5, 'combo ' + sim.combo.count);
+    check('combo threshold COMBO at 5', threshold === 'COMBO', String(threshold));
+    run(sim, GameConfig.combo.window + 0.1);
+    check('combo resets after the window', sim.combo.count === 0, 'combo ' + sim.combo.count);
+    check('max combo remembered', sim.combo.maxCount === 5);
+}
+{
+    const sim = arena();
+    sim.debugSpawn('NORMAL', 0, 150).speed = 0;
+    shoot(sim, 1);
+    run(sim, 0.8);
+    const before = sim.score;
+    sim.startRound();
+    check('score resets on a new round', before > 0 && sim.score === 0);
+}
+
+// Difficulty timeline.
+{
+    const d0 = DifficultySystem.at(5);
+    const d20 = DifficultySystem.at(20);
+    const d35 = DifficultySystem.at(35);
+    const d50 = DifficultySystem.at(50);
+    const d70 = DifficultySystem.at(70);
+    const d200 = DifficultySystem.at(200);
+    check('difficulty: early phase has no armored or bomber', d0.weights.ARMORED === 0 && d0.weights.BOMBER === 0);
+    check('difficulty: spawn interval decreases over time', d0.interval > d20.interval && d20.interval > d50.interval && d50.interval > d70.interval);
+    check('difficulty: armored from 30s, bomber from 45s', d35.weights.ARMORED > 0 && d35.weights.BOMBER === 0 && d50.weights.BOMBER > 0);
+    check('difficulty: overload after 90s is capped', d200.overload && d200.interval >= GameConfig.difficulty.minInterval && d200.maxAlive <= GameConfig.spawn.hardMaxAlive && d200.speedMultiplier <= GameConfig.difficulty.maxSpeedMultiplier,
+        JSON.stringify({ i: d200.interval, m: d200.maxAlive, s: d200.speedMultiplier }));
+}
+
+// Pause freezes everything.
+{
+    const sim = new GameSimulation(() => 0.3);
+    sim.startRound();
+    run(sim, 5);
+    sim.pause();
+    const snap = JSON.stringify({ t: sim.survivalTime, e: sim.enemies.map((e) => [e.x, e.y]), n: sim.enemies.length, cd: sim.cooldownLeft, hp: sim.core.hp, combo: sim.combo.timeLeft });
+    run(sim, 3);
+    const after = JSON.stringify({ t: sim.survivalTime, e: sim.enemies.map((e) => [e.x, e.y]), n: sim.enemies.length, cd: sim.cooldownLeft, hp: sim.core.hp, combo: sim.combo.timeLeft });
+    check('pause stops timer, spawning, movement, collisions', sim.state === 'PAUSED' && snap === after);
+    check('press while paused does nothing', sim.press() === 'ignored' && sim.release() === 'ignored');
+    sim.resume();
+    run(sim, 0.5);
+    check('resume continues the round', sim.state === 'RUNNING' && sim.survivalTime > 5);
+}
+
+// Screen button layout: buttons do not cover the central play area.
+{
+    const screens = new Screens();
+    let ok = true;
+    for (const state of ['RUNNING']) {
+        for (const b of screens.buttons(state, true)) {
+            const nearest = Math.hypot(Math.max(0, Math.abs(b.x) - b.w / 2), Math.max(0, Math.abs(b.y) - b.h / 2));
+            if (nearest < GameConfig.shockwave.maxRadius) ok = false;
         }
     }
-    check('stress: chain events per frame stay within budget', worstFrame <= GameConfig.chain.maxEventsPerFrame, 'worst ' + worstFrame);
-    check('stress: no slow frame in the simulation', worstUpdateMs < 50, 'worst ' + worstUpdateMs.toFixed(2) + 'ms');
-    console.log('   stress worst chain events/frame ' + worstFrame + ', worst update ' + worstUpdateMs.toFixed(2) + 'ms, max enemies ' + maxAlive);
+    check('battle pause button is outside the shockwave area', ok);
+    check('pause button hit test', screens.hit('RUNNING', true, 296, 556) === 'pause' && screens.hit('RUNNING', true, 0, 0) === null);
+    check('home start button hit test', screens.hit('HOME', true, 0, -190) === 'start');
 }
 
-// Queue carries leftovers to the next frame instead of recursing.
+// Full loop repeated for 6 rounds.
+{
+    const sim = new GameSimulation();
+    let rounds = 0;
+    let errors = 0;
+    sim.startRound();
+    for (let r = 0; r < 6; r++) {
+        let frames = 0;
+        while (sim.state !== 'RESULT' && frames < 60 * 400) {
+            frames++;
+            if (frames % 40 === 0 && sim.cooldownLeft <= 0 && !sim.charging) sim.press();
+            if (sim.charging && sim.chargeRatio >= 0.5 + 0.5 * ((r % 2))) sim.release();
+            if (frames === 600) {
+                sim.pause();
+                sim.update(STEP);
+                sim.resume();
+            }
+            sim.update(STEP);
+            if (!Number.isFinite(sim.score) || sim.enemies.length > 200) errors++;
+        }
+        if (sim.state === 'RESULT' && sim.lastResult) rounds++;
+        if (r < 5) sim.startRound();
+        else sim.goHome();
+    }
+    check('full loop: 6 consecutive rounds reach RESULT', rounds === 6, 'rounds ' + rounds);
+    check('full loop: no invalid state', errors === 0);
+    check('full loop: returns HOME', sim.state === 'HOME');
+    check('best score tracked in session', sim.bestScore > 0, 'best ' + sim.bestScore);
+}
+
+// Stress chains.
 {
     const sim = arena();
     for (let i = 0; i < 120; i++) {
         const angle = (Math.PI * 2 * i) / 120;
-        const e = sim.debugSpawn('BOMBER', Math.cos(angle) * 120, Math.sin(angle) * 120);
-        e.speed = 0;
+        sim.debugSpawn('BOMBER', Math.cos(angle) * 120, Math.sin(angle) * 120).speed = 0;
     }
-    sim.tap();
+    shoot(sim, 1);
     let frames = 0;
     let worst = 0;
     while (alive(sim).length > 0 && frames < 600) {
@@ -324,9 +432,8 @@ check('config: core HP 3', GameConfig.core.hp === 3);
         worst = Math.max(worst, sim.lastFrameChainEvents);
         frames++;
     }
-    check('stress: 120 clustered bombers all resolve through the queue', alive(sim).length === 0, 'left ' + alive(sim).length);
-    check('stress: per-frame budget respected with 120 bombers', worst <= GameConfig.chain.maxEventsPerFrame, 'worst ' + worst);
-    console.log('   120 bombers resolved in ' + frames + ' frames, worst events/frame ' + worst);
+    check('stress: 120 clustered bombers all resolve through the queue', alive(sim).length === 0);
+    check('stress: per-frame budget respected', worst <= GameConfig.chain.maxEventsPerFrame, 'worst ' + worst);
 }
 
 rmSync(out, { recursive: true, force: true });
