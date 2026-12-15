@@ -170,6 +170,19 @@ export const GameConfig = {
         shakeCoreHit: 14,
         shakeDecay: 6,
         shakeMax: 18,
+        /** Visual polish: particles that flow inward and merge into the core while charging. */
+        chargeParticleMax: 64,
+        /** Inward particles spawned per second at charge 0 and at full charge. */
+        chargeParticleRateMin: 30,
+        chargeParticleRateMax: 95,
+        /** Distance from the core where inward particles appear. */
+        chargeParticleSpawnMin: 150,
+        chargeParticleSpawnMax: 300,
+        /** Outward sparks on release, at charge 0 and at full charge. */
+        releaseSparksMin: 14,
+        releaseSparksMax: 34,
+        /** Release burst visual lifetime, seconds. */
+        releaseFxTime: 0.38,
         /** Combo text and flash durations. */
         comboTextTime: 0.9,
         flashTime: 0.18,

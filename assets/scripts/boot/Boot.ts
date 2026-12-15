@@ -21,6 +21,7 @@ import { GameSimulation } from '../gameplay/GameSimulation';
 import { ComboSystem } from '../gameplay/ComboSystem';
 import { ToneSynth } from '../systems/ToneSynth';
 import { ButtonId, Screens } from '../ui/Screens';
+import { ChargeVisuals } from '../ui/ChargeVisuals';
 
 const { ccclass } = _decorator;
 
@@ -299,12 +300,13 @@ export class Boot extends Component {
         g.stroke();
 
         for (const p of sim.particles) {
-            if (!p.active) continue;
+            if (!p.active || p.kind !== 'burst') continue;
             const t = 1 - p.age / p.life;
             g.fillColor = hex(p.color, Math.round(230 * t));
             g.circle(p.x, p.y, p.size * t + 0.5);
             g.fill();
         }
+        this.drawEnergyParticles(g);
 
         for (const fx of sim.deathFx) {
             const t = fx.age / fx.life;
@@ -332,14 +334,25 @@ export class Boot extends Component {
             }
         }
 
+        this.drawReleaseFx(g);
+
         for (const wave of sim.shockwaves) {
             const alpha = Math.round(255 * wave.alpha);
+            // White-hot leading edge on top of the cyan ring, stronger with charge.
+            g.lineWidth = 16 + 14 * wave.charge;
+            g.strokeColor = hex(C.energy, Math.round(alpha * 0.18));
+            g.circle(0, 0, wave.radius);
+            g.stroke();
             g.lineWidth = 10 + 6 * wave.charge;
             g.strokeColor = hex(C.energy, Math.round(alpha * 0.25));
             g.circle(0, 0, wave.radius);
             g.stroke();
             g.lineWidth = 4 + 2 * wave.charge;
             g.strokeColor = hex(C.energy, alpha);
+            g.circle(0, 0, wave.radius);
+            g.stroke();
+            g.lineWidth = 2 + 2 * wave.charge;
+            g.strokeColor = hex('#FFFFFF', Math.round(alpha * (0.45 + 0.5 * wave.charge)));
             g.circle(0, 0, wave.radius);
             g.stroke();
         }
@@ -402,6 +415,102 @@ export class Boot extends Component {
         g.stroke();
     }
 
+
+    /** Inward charge particles and outward release sparks, drawn as streaks along their motion. */
+    private drawEnergyParticles(g: Graphics): void {
+        for (const p of this.sim.particles) {
+            if (!p.active || p.kind === 'burst') continue;
+            const speed = Math.hypot(p.vx, p.vy) || 1;
+            const dx = p.vx / speed;
+            const dy = p.vy / speed;
+            if (p.kind === 'gather') {
+                // Streak points from the particle toward the core, so the flow reads as inward.
+                const dist = Math.hypot(p.x, p.y) || 1;
+                const ix = -p.x / dist;
+                const iy = -p.y / dist;
+                const near = Math.max(0, Math.min(1, 1 - (dist - 40) / 260));
+                const len = Math.min(64, 14 + speed * 0.09);
+                const tailX = p.x - ix * len;
+                const tailY = p.y - iy * len;
+                const midX = p.x - ix * len * 0.45;
+                const midY = p.y - iy * len * 0.45;
+                g.lineWidth = p.size * 0.5;
+                g.strokeColor = hex(C.energy, Math.round(64 + 50 * near));
+                g.moveTo(tailX, tailY);
+                g.lineTo(midX, midY);
+                g.stroke();
+                g.lineWidth = p.size * (0.9 + near * 0.7);
+                g.strokeColor = hex(C.energy, Math.round(153 + 90 * near));
+                g.moveTo(midX, midY);
+                g.lineTo(p.x, p.y);
+                g.stroke();
+                g.fillColor = near > 0.45 ? WHITE : ENERGY;
+                g.circle(p.x, p.y, p.size * (0.7 + near * 0.7));
+                g.fill();
+            } else {
+                const t = 1 - p.age / p.life;
+                const len = Math.min(40, 10 + speed * 0.05);
+                g.lineWidth = p.size * t + 0.5;
+                g.strokeColor = hex(p.color, Math.round(240 * t));
+                g.moveTo(p.x - dx * len, p.y - dy * len);
+                g.lineTo(p.x, p.y);
+                g.stroke();
+            }
+        }
+    }
+
+    /** Release payoff: core flash, expanding burst ring and radial spikes. */
+    private drawReleaseFx(g: Graphics): void {
+        const fx = this.sim.releaseFx;
+        if (!fx) return;
+        const look = ChargeVisuals.releaseLook(fx.age, fx.life, fx.charge, fx.radius);
+        if (!look) return;
+        const spikes = 12;
+        g.lineWidth = 3 + 3 * fx.charge;
+        g.strokeColor = hex('#FFFFFF', Math.round(255 * look.spikeAlpha));
+        for (let i = 0; i < spikes; i++) {
+            const a = (i / spikes) * Math.PI * 2 + fx.charge;
+            const r0 = 30 + look.spikeLength * 0.35;
+            const r1 = r0 + look.spikeLength * (i % 2 === 0 ? 1 : 0.6);
+            g.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+            g.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+        }
+        g.stroke();
+        g.lineWidth = 6 + 6 * fx.charge;
+        g.strokeColor = hex('#FFFFFF', Math.round(255 * look.burstAlpha));
+        g.circle(0, 0, look.burstRadius);
+        g.stroke();
+        g.fillColor = hex('#FFFFFF', Math.round(255 * look.flashAlpha));
+        g.circle(0, 0, look.flashRadius);
+        g.fill();
+        g.fillColor = hex(C.energy, Math.round(160 * look.flashAlpha));
+        g.circle(0, 0, look.flashRadius * 1.5);
+        g.fill();
+    }
+
+    /** Condensing energy while charging: collapsing rings and inward beams, fixed at the core center. */
+    private drawChargeField(g: Graphics): void {
+        const sim = this.sim;
+        if (!sim.charging) return;
+        const ratio = sim.chargeRatio;
+        const coreR = sim.core.radius;
+        for (const ring of ChargeVisuals.collapsingRings(sim.chargeTime, ratio, coreR)) {
+            g.lineWidth = ring.width;
+            g.strokeColor = hex(C.energy, Math.round(255 * ring.alpha));
+            g.circle(0, 0, ring.radius);
+            g.stroke();
+        }
+        g.lineWidth = 2 + 2 * ratio;
+        for (const b of ChargeVisuals.beams(sim.chargeTime, ratio, coreR)) {
+            const cx = Math.cos(b.angle);
+            const cy = Math.sin(b.angle);
+            g.strokeColor = hex(C.energy, Math.round(255 * b.alpha));
+            g.moveTo(cx * b.outer, cy * b.outer);
+            g.lineTo(cx * b.inner, cy * b.inner);
+        }
+        g.stroke();
+    }
+
     private drawCore(g: Graphics): void {
         const sim = this.sim;
         const core = sim.core;
@@ -412,6 +521,9 @@ export class Boot extends Component {
         const dead = sim.state === 'RESULT';
         const ringRadius = core.radius + 22;
         const running = sim.state === 'RUNNING' || sim.state === 'PAUSED';
+        const ratio = sim.chargeRatio;
+
+        this.drawChargeField(g);
 
         // Outer ring: cooldown recharge, or charge progress while held.
         g.lineWidth = 5;
@@ -440,28 +552,55 @@ export class Boot extends Component {
             }
         }
 
-        g.lineWidth = 2;
-        g.strokeColor = this.withAlpha(base, 120);
-        g.circle(0, 0, (core.radius + 10) * pulse);
-        g.stroke();
+        // Charge tremor moves only the core body; rings, beams and the preview stay fixed.
+        const tremor = ChargeVisuals.coreTremor(sim.charging, ratio, sim.chargeTime);
+        const scale = pulse * ChargeVisuals.coreScale(sim.charging, ratio, sim.chargeTime);
 
-        // Charge fill inside the core grows with charge.
         if (sim.charging) {
-            g.fillColor = hex(C.energy, 150);
-            g.circle(0, 0, core.radius * (0.35 + 0.6 * sim.chargeRatio));
-            g.fill();
+            // Halo grows and brightens with charge.
+            const halo = ChargeVisuals.haloRadius(ratio, core.radius);
+            for (let i = 3; i >= 1; i--) {
+                g.fillColor = hex(C.energy, Math.round((14 + 22 * ratio) * (4 - i) / 1.5));
+                g.circle(tremor.x, tremor.y, halo * (0.6 + i * 0.22));
+                g.fill();
+            }
+            // Ghost trail of the tremor, so the vibration reads even in a still frame.
+            g.lineWidth = 2;
+            g.strokeColor = hex(C.energy, 70);
+            g.circle(-tremor.x * 0.8, -tremor.y * 0.8, core.radius * scale);
+            g.stroke();
         }
 
-        g.fillColor = this.withAlpha(base, dead ? 40 : 90);
-        g.circle(0, 0, core.radius * pulse);
-        g.fill();
-        g.lineWidth = 4;
-        g.strokeColor = dead ? hex(C.danger, 160) : base;
-        g.circle(0, 0, core.radius * pulse);
+        g.lineWidth = 2;
+        g.strokeColor = this.withAlpha(base, 120);
+        g.circle(tremor.x, tremor.y, (core.radius + 10) * scale);
         g.stroke();
-        g.fillColor = dead ? DANGER : WHITE;
-        g.circle(0, 0, core.radius * 0.35);
+
+        g.fillColor = this.withAlpha(base, dead ? 40 : sim.charging ? 110 + Math.round(80 * ratio) : 90);
+        g.circle(tremor.x, tremor.y, core.radius * scale);
         g.fill();
+
+        // Energy gathered inside the core grows and turns white-hot toward full charge.
+        if (sim.charging) {
+            g.fillColor = hex(C.energy, 200);
+            g.circle(tremor.x, tremor.y, core.radius * scale * (0.3 + 0.65 * ratio));
+            g.fill();
+            if (ratio > 0.5) {
+                g.fillColor = hex('#FFFFFF', Math.round(220 * (ratio - 0.5) * 2));
+                g.circle(tremor.x, tremor.y, core.radius * scale * (0.2 + 0.45 * ratio));
+                g.fill();
+            }
+        }
+
+        g.lineWidth = sim.charging ? 4 + 2 * ratio : 4;
+        g.strokeColor = dead ? hex(C.danger, 160) : sim.charging && ratio >= 1 ? WHITE : base;
+        g.circle(tremor.x, tremor.y, core.radius * scale);
+        g.stroke();
+        if (!sim.charging) {
+            g.fillColor = dead ? DANGER : WHITE;
+            g.circle(0, 0, core.radius * 0.35);
+            g.fill();
+        }
     }
 
     private polygon(g: Graphics, x: number, y: number, radius: number, sides: number, rotation: number): void {

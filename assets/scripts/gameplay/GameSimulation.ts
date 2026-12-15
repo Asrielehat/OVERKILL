@@ -45,6 +45,8 @@ export interface Particle {
     size: number;
     color: string;
     active: boolean;
+    /** 'burst' flies outward and slows down; 'gather' flows inward and merges into the core; 'spark' is a release spark. */
+    kind: 'burst' | 'gather' | 'spark';
 }
 
 export interface RoundResult {
@@ -72,6 +74,9 @@ export class GameSimulation {
     readonly explosionFx: ExplosionFx[] = [];
     readonly deathFx: DeathFx[] = [];
     readonly particles: Particle[] = [];
+    /** Visual-only release burst. Null when nothing is showing. */
+    releaseFx: { age: number; life: number; charge: number; radius: number } | null = null;
+    private chargeSpawnAcc = 0;
 
     state: GameState = 'HOME';
     round = 0;
@@ -178,6 +183,8 @@ export class GameSimulation {
         }
         this.shake = 0;
         this.flash = 0;
+        this.releaseFx = null;
+        this.chargeSpawnAcc = 0;
         this.phaseIndex = 0;
         this.lastFrameChainEvents = 0;
         this.maxFrameChainEvents = 0;
@@ -255,6 +262,7 @@ export class GameSimulation {
         this.charging = false;
         this.chargeTime = 0;
         this.shockwaves.push(new Shockwave(radius, charge, GameConfig.shockwave.baseDamage));
+        this.startReleaseFx(charge, radius);
         this.cooldownLeft = GameConfig.shockwave.cooldown;
         this.events.emit('shockwave', { radius, charge });
         return 'shockwave';
@@ -263,6 +271,9 @@ export class GameSimulation {
     /** Pointer cancelled (touchcancel, lost focus). Drops the charge without firing. */
     cancelCharge(): void {
         const wasCharging = this.charging;
+        if (wasCharging) {
+            this.scatterGatherParticles();
+        }
         this.charging = false;
         this.chargeTime = 0;
         this.pointerDown = false;
@@ -297,6 +308,7 @@ export class GameSimulation {
         }
         if (this.charging) {
             this.chargeTime += dt;
+            this.spawnGatherParticles(dt);
         }
 
         this.core.update(dt);
@@ -494,6 +506,127 @@ export class GameSimulation {
         }
     }
 
+
+    private activeGatherCount(): number {
+        let n = 0;
+        for (const p of this.particles) {
+            if (p.active && p.kind === 'gather') {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private takeParticle(): Particle | null {
+        let p = this.particles.find((q) => !q.active);
+        if (!p) {
+            if (this.particles.length >= GameConfig.feedback.maxParticles) {
+                return null;
+            }
+            p = { x: 0, y: 0, vx: 0, vy: 0, age: 0, life: 1, size: 3, color: '#FFFFFF', active: false, kind: 'burst' };
+            this.particles.push(p);
+        }
+        return p;
+    }
+
+    /** Visual only: spawn particles on a ring around the core that flow inward. */
+    private spawnGatherParticles(dt: number): void {
+        const f = GameConfig.feedback;
+        const ratio = this.chargeRatio;
+        this.chargeSpawnAcc += dt * (f.chargeParticleRateMin + (f.chargeParticleRateMax - f.chargeParticleRateMin) * ratio);
+        while (this.chargeSpawnAcc >= 1) {
+            this.chargeSpawnAcc -= 1;
+            if (this.activeGatherCount() >= f.chargeParticleMax) {
+                this.chargeSpawnAcc = 0;
+                return;
+            }
+            const p = this.takeParticle();
+            if (!p) {
+                return;
+            }
+            const angle = this.random() * Math.PI * 2;
+            const dist = f.chargeParticleSpawnMin + this.random() * (f.chargeParticleSpawnMax - f.chargeParticleSpawnMin);
+            p.x = this.core.x + Math.cos(angle) * dist;
+            p.y = this.core.y + Math.sin(angle) * dist;
+            // Start with a small tangential drift so the paths curve slightly.
+            const drift = (this.random() - 0.5) * 120;
+            p.vx = -Math.sin(angle) * drift;
+            p.vy = Math.cos(angle) * drift;
+            p.age = 0;
+            p.life = 1.4;
+            p.size = 2 + this.random() * 2.5;
+            p.color = GameConfig.colors.energy;
+            p.kind = 'gather';
+            p.active = true;
+        }
+    }
+
+    private updateGatherParticle(p: Particle, dt: number): void {
+        if (!this.charging) {
+            // Not charging any more: let leftovers fade out quickly.
+            p.age += dt * 4;
+            if (p.age >= p.life) {
+                p.active = false;
+                return;
+            }
+        }
+        const dx = this.core.x - p.x;
+        const dy = this.core.y - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= this.core.radius * 0.7) {
+            p.active = false;
+            return;
+        }
+        const ratio = this.chargeRatio;
+        const pull = 520 + 900 * ratio + (300 - Math.min(300, dist)) * 2;
+        const swirl = 140 + 120 * ratio;
+        p.vx += (dx / dist) * pull * dt + (-dy / dist) * swirl * dt;
+        p.vy += (dy / dist) * pull * dt + (dx / dist) * swirl * dt;
+        // Limit speed so particles do not jump past the core in one frame.
+        const speed = Math.hypot(p.vx, p.vy);
+        const maxSpeed = Math.max(160, dist / Math.max(dt, 1 / 120) * 0.5);
+        if (speed > maxSpeed) {
+            p.vx *= maxSpeed / speed;
+            p.vy *= maxSpeed / speed;
+        }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+    }
+
+    private scatterGatherParticles(): void {
+        for (const p of this.particles) {
+            if (p.active && p.kind === 'gather') {
+                p.active = false;
+            }
+        }
+    }
+
+    /** Visual only: release burst, outward sparks, and inward particles absorbed into the shot. */
+    private startReleaseFx(charge: number, radius: number): void {
+        const f = GameConfig.feedback;
+        this.releaseFx = { age: 0, life: f.releaseFxTime, charge, radius };
+        this.scatterGatherParticles();
+        const count = Math.round(f.releaseSparksMin + (f.releaseSparksMax - f.releaseSparksMin) * charge);
+        for (let i = 0; i < count; i++) {
+            const p = this.takeParticle();
+            if (!p) {
+                return;
+            }
+            const angle = (i / count) * Math.PI * 2 + this.random() * 0.3;
+            const speed = (260 + 260 * charge) * (0.7 + this.random() * 0.6);
+            p.x = this.core.x + Math.cos(angle) * this.core.radius;
+            p.y = this.core.y + Math.sin(angle) * this.core.radius;
+            p.vx = Math.cos(angle) * speed;
+            p.vy = Math.sin(angle) * speed;
+            p.age = 0;
+            p.life = 0.3 + 0.2 * charge + this.random() * 0.1;
+            p.size = 2.5 + this.random() * 2.5;
+            p.color = i % 3 === 0 ? '#FFFFFF' : GameConfig.colors.energy;
+            p.kind = 'spark';
+            p.active = true;
+        }
+    }
+
     private addShake(amount: number): void {
         this.shake = Math.min(GameConfig.feedback.shakeMax, this.shake + amount);
     }
@@ -506,7 +639,7 @@ export class GameSimulation {
                 if (this.particles.length >= GameConfig.feedback.maxParticles) {
                     return;
                 }
-                p = { x: 0, y: 0, vx: 0, vy: 0, age: 0, life: 1, size: 3, color, active: false };
+                p = { x: 0, y: 0, vx: 0, vy: 0, age: 0, life: 1, size: 3, color, active: false, kind: 'burst' };
                 this.particles.push(p);
             }
             const angle = this.random() * Math.PI * 2;
@@ -519,6 +652,7 @@ export class GameSimulation {
             p.life = GameConfig.feedback.particleLife * (0.7 + this.random() * 0.6);
             p.size = 2.5 + this.random() * 3;
             p.color = color;
+            p.kind = 'burst';
             p.active = true;
             spawned++;
         }
@@ -546,10 +680,21 @@ export class GameSimulation {
                     p.active = false;
                     continue;
                 }
+                if (p.kind === 'gather') {
+                    this.updateGatherParticle(p, dt);
+                    continue;
+                }
                 p.x += p.vx * dt;
                 p.y += p.vy * dt;
-                p.vx *= 0.92;
-                p.vy *= 0.92;
+                const drag = p.kind === 'spark' ? 0.95 : 0.92;
+                p.vx *= drag;
+                p.vy *= drag;
+            }
+        }
+        if (this.releaseFx && this.state !== 'PAUSED') {
+            this.releaseFx.age += dt;
+            if (this.releaseFx.age >= this.releaseFx.life) {
+                this.releaseFx = null;
             }
         }
         for (let i = this.explosionFx.length - 1; i >= 0; i--) {

@@ -22,6 +22,7 @@ const { ComboSystem } = __require("assets/scripts/gameplay/ComboSystem.js");
 const { GameSimulation } = __require("assets/scripts/gameplay/GameSimulation.js");
 const { ToneSynth } = __require("assets/scripts/systems/ToneSynth.js");
 const { Screens } = __require("assets/scripts/ui/Screens.js");
+const { ChargeVisuals } = __require("assets/scripts/ui/ChargeVisuals.js");
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const sim = new GameSimulation();
@@ -149,6 +150,8 @@ function drawCore() {
     const base = core.hurtTime > 0 ? C.danger : C.energy;
     const ringRadius = core.radius + 22;
     const running = sim.state === 'RUNNING' || sim.state === 'PAUSED';
+    const ratio = sim.chargeRatio;
+    drawChargeField();
     ctx.lineWidth = 5;
     circle(0, 0, ringRadius);
     ctx.strokeStyle = rgba(C.energy, 0.2);
@@ -176,24 +179,151 @@ function drawCore() {
             }
         }
     }
+    // Charge tremor moves only the core body; rings, beams and the preview stay fixed.
+    const tremor = ChargeVisuals.coreTremor(sim.charging, ratio, sim.chargeTime);
+    const scale = pulse * ChargeVisuals.coreScale(sim.charging, ratio, sim.chargeTime);
+    const tx = tremor.x;
+    const ty = -tremor.y;
+    if (sim.charging) {
+        const halo = ChargeVisuals.haloRadius(ratio, core.radius);
+        for (let i = 3; i >= 1; i--) {
+            circle(tx, ty, halo * (0.6 + i * 0.22));
+            ctx.fillStyle = rgba(C.energy, ((14 + 22 * ratio) * (4 - i) / 1.5) / 255);
+            ctx.fill();
+        }
+        ctx.lineWidth = 2;
+        circle(-tx * 0.8, -ty * 0.8, core.radius * scale);
+        ctx.strokeStyle = rgba(C.energy, 0.27);
+        ctx.stroke();
+    }
     ctx.lineWidth = 2;
-    circle(0, 0, (core.radius + 10) * pulse);
+    circle(tx, ty, (core.radius + 10) * scale);
     ctx.strokeStyle = rgba(base, 0.47);
     ctx.stroke();
+    circle(tx, ty, core.radius * scale);
+    ctx.fillStyle = rgba(base, dead ? 0.16 : sim.charging ? (110 + Math.round(80 * ratio)) / 255 : 0.35);
+    ctx.fill();
     if (sim.charging) {
-        circle(0, 0, core.radius * (0.35 + 0.6 * sim.chargeRatio));
-        ctx.fillStyle = rgba(C.energy, 0.6);
+        circle(tx, ty, core.radius * scale * (0.3 + 0.65 * ratio));
+        ctx.fillStyle = rgba(C.energy, 0.78);
+        ctx.fill();
+        if (ratio > 0.5) {
+            circle(tx, ty, core.radius * scale * (0.2 + 0.45 * ratio));
+            ctx.fillStyle = rgba('#FFFFFF', (220 * (ratio - 0.5) * 2) / 255);
+            ctx.fill();
+        }
+    }
+    ctx.lineWidth = sim.charging ? 4 + 2 * ratio : 4;
+    circle(tx, ty, core.radius * scale);
+    ctx.strokeStyle = dead ? rgba(C.danger, 0.63) : sim.charging && ratio >= 1 ? '#FFFFFF' : base;
+    ctx.stroke();
+    if (!sim.charging) {
+        circle(0, 0, core.radius * 0.35);
+        ctx.fillStyle = dead ? C.danger : '#FFFFFF';
         ctx.fill();
     }
-    circle(0, 0, core.radius * pulse);
-    ctx.fillStyle = rgba(base, dead ? 0.16 : 0.35);
-    ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = dead ? rgba(C.danger, 0.63) : base;
+}
+function drawChargeField() {
+    if (!sim.charging)
+        return;
+    const ratio = sim.chargeRatio;
+    const coreR = sim.core.radius;
+    for (const ring of ChargeVisuals.collapsingRings(sim.chargeTime, ratio, coreR)) {
+        ctx.lineWidth = ring.width;
+        circle(0, 0, ring.radius);
+        ctx.strokeStyle = rgba(C.energy, ring.alpha);
+        ctx.stroke();
+    }
+    ctx.beginPath();
+    for (const b of ChargeVisuals.beams(sim.chargeTime, ratio, coreR)) {
+        const cx = Math.cos(b.angle);
+        const cy = Math.sin(b.angle);
+        ctx.moveTo(cx * b.outer, -cy * b.outer);
+        ctx.lineTo(cx * b.inner, -cy * b.inner);
+    }
+    ctx.lineWidth = 2 + 2 * ratio;
+    ctx.strokeStyle = rgba(C.energy, 0.35 + 0.55 * ratio);
     ctx.stroke();
-    circle(0, 0, core.radius * 0.35);
-    ctx.fillStyle = dead ? C.danger : '#FFFFFF';
+}
+function drawEnergyParticles() {
+    for (const p of sim.particles) {
+        if (!p.active || p.kind === 'burst')
+            continue;
+        const speed = Math.hypot(p.vx, p.vy) || 1;
+        const dx = p.vx / speed;
+        const dy = p.vy / speed;
+        if (p.kind === 'gather') {
+            // Streak points from the particle toward the core, so the flow reads as inward.
+            const dist = Math.hypot(p.x, p.y) || 1;
+            const ix = -p.x / dist;
+            const iy = -p.y / dist;
+            const near = Math.max(0, Math.min(1, 1 - (dist - 40) / 260));
+            const len = Math.min(64, 14 + speed * 0.09);
+            const tailX = p.x - ix * len;
+            const tailY = p.y - iy * len;
+            const midX = p.x - ix * len * 0.45;
+            const midY = p.y - iy * len * 0.45;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(tailX, -tailY);
+            ctx.lineTo(midX, -midY);
+            ctx.lineWidth = p.size * 0.5;
+            ctx.strokeStyle = rgba(C.energy, 0.25 + 0.2 * near);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(midX, -midY);
+            ctx.lineTo(p.x, -p.y);
+            ctx.lineWidth = p.size * (0.9 + near * 0.7);
+            ctx.strokeStyle = rgba(C.energy, 0.6 + 0.35 * near);
+            ctx.stroke();
+            circle(p.x, -p.y, p.size * (0.7 + near * 0.7));
+            ctx.fillStyle = near > 0.45 ? '#FFFFFF' : C.energy;
+            ctx.fill();
+        }
+        else {
+            const t = 1 - p.age / p.life;
+            const len = Math.min(40, 10 + speed * 0.05);
+            ctx.lineWidth = p.size * t + 0.5;
+            ctx.beginPath();
+            ctx.moveTo(p.x - dx * len, -(p.y - dy * len));
+            ctx.lineTo(p.x, -p.y);
+            ctx.strokeStyle = rgba(p.color, 0.94 * t);
+            ctx.stroke();
+        }
+    }
+}
+function drawReleaseFx() {
+    const fx = sim.releaseFx;
+    if (!fx)
+        return;
+    const look = ChargeVisuals.releaseLook(fx.age, fx.life, fx.charge, fx.radius);
+    if (!look)
+        return;
+    const spikes = 12;
+    ctx.lineWidth = 3 + 3 * fx.charge;
+    ctx.beginPath();
+    for (let i = 0; i < spikes; i++) {
+        const a = (i / spikes) * Math.PI * 2 + fx.charge;
+        const r0 = 30 + look.spikeLength * 0.35;
+        const r1 = r0 + look.spikeLength * (i % 2 === 0 ? 1 : 0.6);
+        ctx.moveTo(Math.cos(a) * r0, -Math.sin(a) * r0);
+        ctx.lineTo(Math.cos(a) * r1, -Math.sin(a) * r1);
+    }
+    ctx.strokeStyle = rgba('#FFFFFF', look.spikeAlpha);
+    ctx.stroke();
+    ctx.lineWidth = 6 + 6 * fx.charge;
+    circle(0, 0, look.burstRadius);
+    ctx.strokeStyle = rgba('#FFFFFF', look.burstAlpha);
+    ctx.stroke();
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    circle(0, 0, look.flashRadius * 1.5);
+    ctx.fillStyle = rgba(C.energy, 0.63 * look.flashAlpha);
     ctx.fill();
+    circle(0, 0, look.flashRadius);
+    ctx.fillStyle = rgba('#FFFFFF', look.flashAlpha);
+    ctx.fill();
+    ctx.restore();
 }
 function text(value, x, y, size, color) {
     if (!value)
@@ -236,13 +366,14 @@ function draw() {
         ctx.strokeStyle = rgba(C.energy, 0.11);
         ctx.stroke();
         for (const p of sim.particles) {
-            if (!p.active)
+            if (!p.active || p.kind !== 'burst')
                 continue;
             const t = 1 - p.age / p.life;
             circle(p.x, -p.y, p.size * t + 0.5);
             ctx.fillStyle = rgba(p.color, 0.9 * t);
             ctx.fill();
         }
+        drawEnergyParticles();
         for (const fx of sim.deathFx) {
             const t = fx.age / fx.life;
             ctx.lineWidth = 3;
@@ -264,14 +395,21 @@ function draw() {
             if (e.alive)
                 drawEnemy(e.type, e.x, -e.y, e.radius, e.hp, e.maxHp, e.hitFlash > 0);
         }
+        drawReleaseFx();
         for (const wave of sim.shockwaves) {
             const alpha = wave.alpha;
             circle(0, 0, wave.radius);
+            ctx.lineWidth = 16 + 14 * wave.charge;
+            ctx.strokeStyle = rgba(C.energy, alpha * 0.18);
+            ctx.stroke();
             ctx.lineWidth = 10 + 6 * wave.charge;
             ctx.strokeStyle = rgba(C.energy, alpha * 0.25);
             ctx.stroke();
             ctx.lineWidth = 4 + 2 * wave.charge;
             ctx.strokeStyle = rgba(C.energy, alpha);
+            ctx.stroke();
+            ctx.lineWidth = 2 + 2 * wave.charge;
+            ctx.strokeStyle = rgba('#FFFFFF', alpha * (0.45 + 0.5 * wave.charge));
             ctx.stroke();
         }
     }
@@ -603,6 +741,19 @@ const GameConfig = {
         shakeCoreHit: 14,
         shakeDecay: 6,
         shakeMax: 18,
+        /** Visual polish: particles that flow inward and merge into the core while charging. */
+        chargeParticleMax: 64,
+        /** Inward particles spawned per second at charge 0 and at full charge. */
+        chargeParticleRateMin: 30,
+        chargeParticleRateMax: 95,
+        /** Distance from the core where inward particles appear. */
+        chargeParticleSpawnMin: 150,
+        chargeParticleSpawnMax: 300,
+        /** Outward sparks on release, at charge 0 and at full charge. */
+        releaseSparksMin: 14,
+        releaseSparksMax: 34,
+        /** Release burst visual lifetime, seconds. */
+        releaseFxTime: 0.38,
         /** Combo text and flash durations. */
         comboTextTime: 0.9,
         flashTime: 0.18,
@@ -702,6 +853,9 @@ class GameSimulation {
         this.explosionFx = [];
         this.deathFx = [];
         this.particles = [];
+        /** Visual-only release burst. Null when nothing is showing. */
+        this.releaseFx = null;
+        this.chargeSpawnAcc = 0;
         this.state = 'HOME';
         this.round = 0;
         this.survivalTime = 0;
@@ -790,6 +944,8 @@ class GameSimulation {
         }
         this.shake = 0;
         this.flash = 0;
+        this.releaseFx = null;
+        this.chargeSpawnAcc = 0;
         this.phaseIndex = 0;
         this.lastFrameChainEvents = 0;
         this.maxFrameChainEvents = 0;
@@ -861,6 +1017,7 @@ class GameSimulation {
         this.charging = false;
         this.chargeTime = 0;
         this.shockwaves.push(new Shockwave(radius, charge, GameConfig.shockwave.baseDamage));
+        this.startReleaseFx(charge, radius);
         this.cooldownLeft = GameConfig.shockwave.cooldown;
         this.events.emit('shockwave', { radius, charge });
         return 'shockwave';
@@ -868,6 +1025,9 @@ class GameSimulation {
     /** Pointer cancelled (touchcancel, lost focus). Drops the charge without firing. */
     cancelCharge() {
         const wasCharging = this.charging;
+        if (wasCharging) {
+            this.scatterGatherParticles();
+        }
         this.charging = false;
         this.chargeTime = 0;
         this.pointerDown = false;
@@ -899,6 +1059,7 @@ class GameSimulation {
         }
         if (this.charging) {
             this.chargeTime += dt;
+            this.spawnGatherParticles(dt);
         }
         this.core.update(dt);
         this.combo.update(dt);
@@ -1088,6 +1249,120 @@ class GameSimulation {
             this.maxFrameChainEvents = processed;
         }
     }
+    activeGatherCount() {
+        let n = 0;
+        for (const p of this.particles) {
+            if (p.active && p.kind === 'gather') {
+                n++;
+            }
+        }
+        return n;
+    }
+    takeParticle() {
+        let p = this.particles.find((q) => !q.active);
+        if (!p) {
+            if (this.particles.length >= GameConfig.feedback.maxParticles) {
+                return null;
+            }
+            p = { x: 0, y: 0, vx: 0, vy: 0, age: 0, life: 1, size: 3, color: '#FFFFFF', active: false, kind: 'burst' };
+            this.particles.push(p);
+        }
+        return p;
+    }
+    /** Visual only: spawn particles on a ring around the core that flow inward. */
+    spawnGatherParticles(dt) {
+        const f = GameConfig.feedback;
+        const ratio = this.chargeRatio;
+        this.chargeSpawnAcc += dt * (f.chargeParticleRateMin + (f.chargeParticleRateMax - f.chargeParticleRateMin) * ratio);
+        while (this.chargeSpawnAcc >= 1) {
+            this.chargeSpawnAcc -= 1;
+            if (this.activeGatherCount() >= f.chargeParticleMax) {
+                this.chargeSpawnAcc = 0;
+                return;
+            }
+            const p = this.takeParticle();
+            if (!p) {
+                return;
+            }
+            const angle = this.random() * Math.PI * 2;
+            const dist = f.chargeParticleSpawnMin + this.random() * (f.chargeParticleSpawnMax - f.chargeParticleSpawnMin);
+            p.x = this.core.x + Math.cos(angle) * dist;
+            p.y = this.core.y + Math.sin(angle) * dist;
+            // Start with a small tangential drift so the paths curve slightly.
+            const drift = (this.random() - 0.5) * 120;
+            p.vx = -Math.sin(angle) * drift;
+            p.vy = Math.cos(angle) * drift;
+            p.age = 0;
+            p.life = 1.4;
+            p.size = 2 + this.random() * 2.5;
+            p.color = GameConfig.colors.energy;
+            p.kind = 'gather';
+            p.active = true;
+        }
+    }
+    updateGatherParticle(p, dt) {
+        if (!this.charging) {
+            // Not charging any more: let leftovers fade out quickly.
+            p.age += dt * 4;
+            if (p.age >= p.life) {
+                p.active = false;
+                return;
+            }
+        }
+        const dx = this.core.x - p.x;
+        const dy = this.core.y - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= this.core.radius * 0.7) {
+            p.active = false;
+            return;
+        }
+        const ratio = this.chargeRatio;
+        const pull = 520 + 900 * ratio + (300 - Math.min(300, dist)) * 2;
+        const swirl = 140 + 120 * ratio;
+        p.vx += (dx / dist) * pull * dt + (-dy / dist) * swirl * dt;
+        p.vy += (dy / dist) * pull * dt + (dx / dist) * swirl * dt;
+        // Limit speed so particles do not jump past the core in one frame.
+        const speed = Math.hypot(p.vx, p.vy);
+        const maxSpeed = Math.max(160, dist / Math.max(dt, 1 / 120) * 0.5);
+        if (speed > maxSpeed) {
+            p.vx *= maxSpeed / speed;
+            p.vy *= maxSpeed / speed;
+        }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+    }
+    scatterGatherParticles() {
+        for (const p of this.particles) {
+            if (p.active && p.kind === 'gather') {
+                p.active = false;
+            }
+        }
+    }
+    /** Visual only: release burst, outward sparks, and inward particles absorbed into the shot. */
+    startReleaseFx(charge, radius) {
+        const f = GameConfig.feedback;
+        this.releaseFx = { age: 0, life: f.releaseFxTime, charge, radius };
+        this.scatterGatherParticles();
+        const count = Math.round(f.releaseSparksMin + (f.releaseSparksMax - f.releaseSparksMin) * charge);
+        for (let i = 0; i < count; i++) {
+            const p = this.takeParticle();
+            if (!p) {
+                return;
+            }
+            const angle = (i / count) * Math.PI * 2 + this.random() * 0.3;
+            const speed = (260 + 260 * charge) * (0.7 + this.random() * 0.6);
+            p.x = this.core.x + Math.cos(angle) * this.core.radius;
+            p.y = this.core.y + Math.sin(angle) * this.core.radius;
+            p.vx = Math.cos(angle) * speed;
+            p.vy = Math.sin(angle) * speed;
+            p.age = 0;
+            p.life = 0.3 + 0.2 * charge + this.random() * 0.1;
+            p.size = 2.5 + this.random() * 2.5;
+            p.color = i % 3 === 0 ? '#FFFFFF' : GameConfig.colors.energy;
+            p.kind = 'spark';
+            p.active = true;
+        }
+    }
     addShake(amount) {
         this.shake = Math.min(GameConfig.feedback.shakeMax, this.shake + amount);
     }
@@ -1099,7 +1374,7 @@ class GameSimulation {
                 if (this.particles.length >= GameConfig.feedback.maxParticles) {
                     return;
                 }
-                p = { x: 0, y: 0, vx: 0, vy: 0, age: 0, life: 1, size: 3, color, active: false };
+                p = { x: 0, y: 0, vx: 0, vy: 0, age: 0, life: 1, size: 3, color, active: false, kind: 'burst' };
                 this.particles.push(p);
             }
             const angle = this.random() * Math.PI * 2;
@@ -1112,6 +1387,7 @@ class GameSimulation {
             p.life = GameConfig.feedback.particleLife * (0.7 + this.random() * 0.6);
             p.size = 2.5 + this.random() * 3;
             p.color = color;
+            p.kind = 'burst';
             p.active = true;
             spawned++;
         }
@@ -1138,10 +1414,21 @@ class GameSimulation {
                     p.active = false;
                     continue;
                 }
+                if (p.kind === 'gather') {
+                    this.updateGatherParticle(p, dt);
+                    continue;
+                }
                 p.x += p.vx * dt;
                 p.y += p.vy * dt;
-                p.vx *= 0.92;
-                p.vy *= 0.92;
+                const drag = p.kind === 'spark' ? 0.95 : 0.92;
+                p.vx *= drag;
+                p.vy *= drag;
+            }
+        }
+        if (this.releaseFx && this.state !== 'PAUSED') {
+            this.releaseFx.age += dt;
+            if (this.releaseFx.age >= this.releaseFx.life) {
+                this.releaseFx = null;
             }
         }
         for (let i = this.explosionFx.length - 1; i >= 0; i--) {
@@ -1765,6 +2052,107 @@ class Screens {
 }
 
 exports.Screens = Screens;
+};
+__factories["assets/scripts/ui/ChargeVisuals.js"] = function (module, exports) {
+/**
+ * Shared visual numbers for the charge / release polish.
+ * No engine imports: the Cocos view (boot/Boot.ts) and the browser preview
+ * (preview/preview-main.ts) both use these helpers, so both draw the same
+ * condensing rings, energy beams, core tremor and release burst.
+ * Visual only: nothing here changes gameplay rules.
+ */
+const TAU = Math.PI * 2;
+function clamp01(v) {
+    return Math.max(0, Math.min(1, v));
+}
+const ChargeVisuals = {
+    /** Rings that shrink toward the core while charging. */
+    collapsingRings(chargeTime, ratio, coreRadius) {
+        const rings = [];
+        const count = 3;
+        const outer = 250 + 40 * ratio;
+        const inner = coreRadius + 6;
+        const speed = 0.75 + 0.55 * ratio;
+        for (let i = 0; i < count; i++) {
+            const phase = (chargeTime * speed + i / count) % 1;
+            // Ease-in: rings speed up as they approach the core.
+            const eased = phase * phase;
+            const radius = outer + (inner - outer) * eased;
+            const fadeIn = clamp01(phase / 0.15);
+            const fadeOut = clamp01((1 - phase) / 0.18);
+            rings.push({
+                radius,
+                alpha: fadeIn * fadeOut * (0.25 + 0.45 * ratio),
+                width: 1.5 + 2.5 * ratio,
+            });
+        }
+        return rings;
+    },
+    /** Short beams flowing inward, rotating slowly around the core. */
+    beams(chargeTime, ratio, coreRadius) {
+        const beams = [];
+        const count = 8;
+        const outer = 215 + 35 * ratio;
+        for (let i = 0; i < count; i++) {
+            const phase = (chargeTime * (0.9 + 0.6 * ratio) + i / count) % 1;
+            const eased = phase * phase;
+            const head = outer + (coreRadius + 4 - outer) * eased;
+            const len = 26 + 34 * ratio;
+            beams.push({
+                angle: (i / count) * TAU + chargeTime * 0.6 + (i % 2) * 0.17,
+                outer: head + len,
+                inner: head,
+                alpha: clamp01(phase / 0.12) * clamp01((1 - phase) / 0.2) * (0.35 + 0.55 * ratio),
+            });
+        }
+        return beams;
+    },
+    /**
+     * Charge tremor: a small, fast, regular vibration of the core body only.
+     * Deterministic (two sine waves), grows with charge. Unlike the kill shake,
+     * which is a random jolt of the whole playfield that decays quickly.
+     */
+    coreTremor(charging, ratio, chargeTime) {
+        if (!charging) {
+            return { x: 0, y: 0 };
+        }
+        const amp = 3.0 + 8.0 * ratio * ratio;
+        const freq = 13 + 15 * ratio;
+        return {
+            x: Math.sin(chargeTime * freq * TAU) * amp + Math.sin(chargeTime * freq * 2.3 * TAU) * amp * 0.25,
+            y: Math.cos(chargeTime * freq * 0.83 * TAU + 0.7) * amp * 0.85,
+        };
+    },
+    /** Breathing scale of the core while charging; compresses slightly at full charge. */
+    coreScale(charging, ratio, chargeTime) {
+        if (!charging) {
+            return 1;
+        }
+        return 1 + 0.1 * ratio + Math.sin(chargeTime * (9 + 12 * ratio)) * (0.03 + 0.05 * ratio);
+    },
+    /** Halo radius around the core while charging. */
+    haloRadius(ratio, coreRadius) {
+        return coreRadius * (1.25 + 0.55 * ratio);
+    },
+    /** Release burst: 0..1 progress mapped to look. Returns null when no release is showing. */
+    releaseLook(age, life, charge, targetRadius) {
+        if (life <= 0 || age >= life) {
+            return null;
+        }
+        const t = clamp01(age / life);
+        const ease = 1 - (1 - t) * (1 - t);
+        return {
+            flashRadius: (50 + 70 * charge) * (1 - t * 0.55),
+            flashAlpha: (1 - t) * (1 - t) * (0.55 + 0.4 * charge),
+            burstRadius: 30 + targetRadius * 0.55 * ease,
+            burstAlpha: (1 - t) * 0.8,
+            spikeLength: (60 + 150 * charge) * ease,
+            spikeAlpha: (1 - t) * (0.5 + 0.45 * charge),
+        };
+    },
+};
+
+exports.ChargeVisuals = ChargeVisuals;
 };
 __require("preview/preview-main.js");
 })();

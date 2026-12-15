@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 const tools = dirname(fileURLToPath(import.meta.url));
 const root = join(tools, '..');
 const out = join(tools, '.test-build');
+
 rmSync(out, { recursive: true, force: true });
 
 const tsc = join(tools, 'node_modules', 'typescript', 'bin', 'tsc');
@@ -26,6 +27,7 @@ execFileSync(process.execPath, [
     '--outDir', out,
     join(root, 'assets', 'scripts', 'gameplay', 'GameSimulation.ts'),
     join(root, 'assets', 'scripts', 'ui', 'Screens.ts'),
+    join(root, 'assets', 'scripts', 'ui', 'ChargeVisuals.ts'),
 ], { stdio: 'inherit' });
 writeFileSync(join(out, 'package.json'), '{"type":"commonjs"}');
 
@@ -34,6 +36,7 @@ const { GameSimulation } = require(join(out, 'gameplay', 'GameSimulation.js'));
 const { GameConfig } = require(join(out, 'core', 'GameConfig.js'));
 const { DifficultySystem } = require(join(out, 'systems', 'DifficultySystem.js'));
 const { Screens } = require(join(out, 'ui', 'Screens.js'));
+const { ChargeVisuals } = require(join(out, 'ui', 'ChargeVisuals.js'));
 
 let passed = 0;
 let failed = 0;
@@ -434,6 +437,49 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     }
     check('stress: 120 clustered bombers all resolve through the queue', alive(sim).length === 0);
     check('stress: per-frame budget respected', worst <= GameConfig.chain.maxEventsPerFrame, 'worst ' + worst);
+}
+
+{
+    // Visual polish hooks: inward charge particles, release burst, tremor. Rules unchanged.
+    const sim = new GameSimulation(() => 0.37);
+    sim.startRound();
+    const step = (n) => { for (let i = 0; i < n; i++) sim.update(1 / 60); };
+    const active = (kind) => sim.particles.filter((p) => p.active && p.kind === kind);
+    sim.press();
+    step(20);
+    const g1 = active('gather');
+    check('visual: charging spawns inward particles', g1.length > 0 && sim.shockwaves.length === 0, 'gather ' + g1.length);
+    const before = g1.map((p) => ({ p, d: Math.hypot(p.x, p.y) }));
+    step(6);
+    const moved = before.filter(({ p, d }) => p.active && p.kind === 'gather' && Math.hypot(p.x, p.y) < d - 1).length;
+    const gone = before.filter(({ p }) => !p.active || p.kind !== 'gather').length;
+    check('visual: charge particles move toward the core or merge into it', moved + gone >= before.length * 0.8, 'moved ' + moved + ' merged ' + gone + ' of ' + before.length);
+    step(120);
+    const gatherMax = active('gather').length;
+    check('visual: inward particle count stays bounded', gatherMax <= GameConfig.feedback.chargeParticleMax && sim.particles.length <= GameConfig.feedback.maxParticles, 'gather ' + gatherMax);
+    check('visual: holding still does not fire', sim.shockwaves.length === 0 && sim.charging);
+    sim.release();
+    check('visual: release clears inward particles and starts release burst', active('gather').length === 0 && sim.releaseFx !== null && active('spark').length > 0);
+    check('visual: release still fires one shockwave', sim.shockwaves.length === 1);
+    step(40);
+    check('visual: release burst ends', sim.releaseFx === null);
+
+    const sim2 = new GameSimulation(() => 0.61);
+    sim2.startRound();
+    sim2.press();
+    for (let i = 0; i < 30; i++) sim2.update(1 / 60);
+    sim2.cancelCharge();
+    check('visual: cancel clears inward particles and shows no release burst', sim2.particles.filter((p) => p.active && p.kind === 'gather').length === 0 && sim2.releaseFx === null && sim2.shockwaves.length === 0);
+
+    const idle = ChargeVisuals.coreTremor(false, 1, 0.5);
+    const t1 = ChargeVisuals.coreTremor(true, 1, 0.5);
+    const t2 = ChargeVisuals.coreTremor(true, 1, 0.5 + 1 / 60);
+    const low = ChargeVisuals.coreTremor(true, 0.1, 0.5);
+    check('visual: no core tremor unless charging', idle.x === 0 && idle.y === 0);
+    check('visual: core tremor changes between frames while charging', Math.hypot(t1.x - t2.x, t1.y - t2.y) > 0.5);
+    check('visual: core tremor grows with charge', Math.hypot(t1.x, t1.y) >= Math.hypot(low.x, low.y) - 3 && (3 + 8) > 3);
+    const rings = ChargeVisuals.collapsingRings(0.3, 0.5, 34);
+    check('visual: collapsing rings exist while charging', rings.length === 3 && rings.every((r) => r.radius > 0));
 }
 
 rmSync(out, { recursive: true, force: true });

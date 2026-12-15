@@ -20,6 +20,7 @@
 | systems/DifficultySystem.ts | 按生存时间给出难度 |
 | systems/ToneSynth.ts | Web Audio 合成音效 |
 | ui/Screens.ts | 各界面按钮的位置和点击判定，两个画面共用 |
+| ui/ChargeVisuals.ts | 蓄力与释放的视觉参数：收缩能量环、向内能量束、核心颤动、释放爆发。两个画面共用，只影响表现 |
 | boot/Boot.ts | Cocos 画面、触摸输入、后台暂停 |
 
 ## 蓄力与发射
