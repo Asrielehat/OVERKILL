@@ -142,9 +142,11 @@ export class SaveSystem {
     }
 
     /** Records the end of a round: coins, best score, games played. Saves once. */
-    recordRound(score: number, survivalSeconds: number): { coinsEarned: number; isNewBest: boolean } {
+    recordRound(score: number, survivalSeconds: number, coinMultiplier = 1): { coinsEarned: number; isNewBest: boolean } {
         const reward = CoinSystem.reward(score, survivalSeconds);
-        this.data.totalCoins = CoinSystem.add(this.data.totalCoins, reward.total);
+        const mult = Number.isFinite(coinMultiplier) && coinMultiplier > 0 ? coinMultiplier : 1;
+        const earned = Math.min(GameConfig.coins.maxRewardPerRound * 4, Math.round(reward.total * mult));
+        this.data.totalCoins = CoinSystem.add(this.data.totalCoins, earned);
         const s = Number.isFinite(score) && score > 0 ? Math.floor(score) : 0;
         const isNewBest = s > this.data.bestScore;
         if (isNewBest) {
@@ -152,7 +154,7 @@ export class SaveSystem {
         }
         this.data.totalGames = Math.min(Number.MAX_SAFE_INTEGER, this.data.totalGames + 1);
         this.save();
-        return { coinsEarned: reward.total, isNewBest };
+        return { coinsEarned: earned, isNewBest };
     }
 
     /** Buys a locked skin if the balance is enough. Never makes the balance negative. */

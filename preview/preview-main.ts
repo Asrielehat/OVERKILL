@@ -8,7 +8,7 @@ import { EnemyType, GameConfig } from '../assets/scripts/core/GameConfig';
 import { ComboSystem } from '../assets/scripts/gameplay/ComboSystem';
 import { GameSimulation } from '../assets/scripts/gameplay/GameSimulation';
 import { ToneSynth } from '../assets/scripts/systems/ToneSynth';
-import { ButtonId, Screens, skinCardRect } from '../assets/scripts/ui/Screens';
+import { ButtonId, Screens, skinCardRect, choiceCardRect } from '../assets/scripts/ui/Screens';
 import { SaveSystem } from '../assets/scripts/systems/SaveSystem';
 import { SafeStorage } from '../assets/scripts/platform/Storage';
 import { SKINS, SkinDef, SkinSystem } from '../assets/scripts/systems/SkinSystem';
@@ -470,17 +470,18 @@ function drawSkinScreen(): void {
         ctx.lineWidth = selected ? 4 : 2;
         ctx.strokeStyle = selected ? C.energy : 'rgba(234, 242, 255, 0.28)';
         ctx.stroke();
-        drawSkinPreview(skin, r.x - 78, r.y + 8, 40, !unlocked);
-        text(skin.name, r.x + 48, r.y + 36, 26, unlocked ? C.text : rgba(C.text, 0.7));
+        drawSkinPreview(skin, r.x - 92, r.y + 18, 34, !unlocked);
+        text(skin.name, r.x + 40, r.y + 46, 26, unlocked ? C.text : rgba(C.text, 0.7));
         if (selected) {
-            text('使用中', r.x + 48, r.y - 8, 24, C.energy);
+            text('使用中', r.x + 40, r.y + 8, 22, C.energy);
         } else if (unlocked) {
-            text('点击选择', r.x + 48, r.y - 8, 22, C.text);
+            text('点击选择', r.x + 40, r.y + 8, 22, C.text);
         } else {
             const afford = save.coins >= skin.price;
-            text(skin.price + ' 金币', r.x + 48, r.y - 4, 24, afford ? C.coin : C.danger);
-            text(afford ? '点击解锁' : '金币不足', r.x + 48, r.y - 38, 20, afford ? C.text : rgba(C.danger, 0.85));
+            text(skin.price + ' 金币', r.x + 40, r.y + 10, 22, afford ? C.coin : C.danger);
+            text(afford ? '点击解锁' : '金币不足', r.x + 40, r.y - 16, 18, afford ? C.text : rgba(C.danger, 0.85));
         }
+        text(skin.mechanicShort, r.x, r.y - 58, 16, unlocked ? C.energy : rgba(C.energy, 0.6));
     });
     if (skinNotice) {
         text(skinNotice, 0, -440, 24, C.coin);
@@ -503,9 +504,58 @@ function onSkinCard(index: number): void {
     }
 }
 
+function rarityColor(r: string): string {
+    return r === '史诗' ? C.coin : r === '稀有' ? C.combo : C.energy;
+}
+
+function drawChoiceScreen(): void {
+    ctx.fillStyle = 'rgba(5, 7, 15, 0.72)';
+    ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
+    text('选择一个道具', 0, 400, 48, C.text);
+    text('本局有效 · 战斗已暂停', 0, 345, 24, rgba(C.text, 0.75));
+    sim.choiceOffers.forEach((item, i) => {
+        const r = choiceCardRect(i);
+        const rc = rarityColor(item.rarity);
+        roundRect(r.x - r.w / 2, -r.y - r.h / 2, r.w, r.h, 20);
+        ctx.fillStyle = 'rgba(20, 30, 52, 0.94)';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = rc;
+        ctx.stroke();
+        text(item.name, r.x - 60, r.y + 40, 36, rc);
+        text(item.rarity, r.x + 210, r.y + 42, 24, rc);
+        text(item.desc, r.x, r.y - 8, 22, C.text);
+        const owned = sim.items.count(item.id);
+        text(owned > 0 ? '已拥有 ' + owned + ' / ' + item.maxStacks : '最多 ' + item.maxStacks + ' 层', r.x, r.y - 52, 20, rgba(C.text, 0.7));
+    });
+}
+
+function drawRunEffects(): void {
+    for (const pool of sim.poisonPools) {
+        const t = 1 - pool.age / pool.life;
+        circle(pool.x, -pool.y, pool.radius);
+        ctx.fillStyle = rgba('#7CFF4F', 0.18 * t + 0.05);
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = rgba('#7CFF4F', 0.6 * t + 0.1);
+        ctx.stroke();
+    }
+    for (const a of sim.arcs) {
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = rgba('#F0D6FF', 1 - a.age / a.life);
+        ctx.beginPath();
+        ctx.moveTo(a.x1, -a.y1);
+        const mx = (a.x1 + a.x2) / 2 + (a.y2 - a.y1) * 0.15;
+        const my = (a.y1 + a.y2) / 2 - (a.x2 - a.x1) * 0.15;
+        ctx.lineTo(mx, -my);
+        ctx.lineTo(a.x2, -a.y2);
+        ctx.stroke();
+    }
+}
+
 function drawButtons(): void {
     for (const b of screens.buttons(sim.state, audio.enabled)) {
-        if (b.skinIndex !== undefined) continue;
+        if (b.skinIndex !== undefined || b.pickIndex !== undefined) continue;
         const primary = b.id === 'start' || b.id === 'again' || b.id === 'resume' || b.id === 'skins';
         roundRect(b.x - b.w / 2, -b.y - b.h / 2, b.w, b.h, 16);
         ctx.fillStyle = primary ? rgba(C.energy, 0.2) : 'rgba(20, 30, 52, 0.86)';
@@ -548,6 +598,7 @@ function draw(): void {
             ctx.fillStyle = rgba(p.color, 0.9 * t);
             ctx.fill();
         }
+        drawRunEffects();
         drawEnergyParticles();
         for (const fx of sim.deathFx) {
             const t = fx.age / fx.life;
@@ -639,6 +690,9 @@ function draw(): void {
         text('金币 +' + lastCoinsEarned + '（基础 ' + reward.base + ' + 分数 ' + reward.scorePart + ' + 生存 ' + reward.survivalPart + '）', 0, -110, 24, C.coin);
         text('金币 ' + save.data.totalCoins, 0, -146, 26, C.coin);
     }
+    if (sim.state === 'CHOICE') {
+        drawChoiceScreen();
+    }
     drawButtons();
     ctx.restore();
 }
@@ -650,6 +704,7 @@ function activate(id: ButtonId): void {
         case 'again':
             screens.confirmRestart = false;
             rewardRecorded = false;
+            sim.skin = save.selectedSkin;
             sim.startRound();
             break;
         case 'sound':
@@ -667,6 +722,7 @@ function activate(id: ButtonId): void {
             if (screens.confirmRestart) {
                 screens.confirmRestart = false;
                 rewardRecorded = false;
+                sim.skin = save.selectedSkin;
                 sim.startRound();
             } else {
                 screens.confirmRestart = true;
@@ -679,6 +735,11 @@ function activate(id: ButtonId): void {
         case 'skins':
             skinNotice = '';
             sim.openSkins();
+            break;
+        case 'pick0':
+        case 'pick1':
+        case 'pick2':
+            sim.chooseItem(Number(id.slice(4)));
             break;
         case 'skinBack':
             sim.closeSkins();
@@ -757,7 +818,7 @@ sim.events.on('gameOver', () => {
     audio.play('gameover');
     if (!rewardRecorded && sim.lastResult) {
         rewardRecorded = true;
-        const rec = save.recordRound(sim.lastResult.score, sim.lastResult.survivalTime);
+        const rec = save.recordRound(sim.lastResult.score, sim.lastResult.survivalTime, sim.lastResult.coinMultiplier);
         lastCoinsEarned = rec.coinsEarned;
         sim.bestScore = save.data.bestScore;
         sim.lastResult.bestScore = save.data.bestScore;

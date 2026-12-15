@@ -21,7 +21,7 @@ import { EnemyType, GameConfig } from '../core/GameConfig';
 import { GameSimulation } from '../gameplay/GameSimulation';
 import { ComboSystem } from '../gameplay/ComboSystem';
 import { ToneSynth } from '../systems/ToneSynth';
-import { ButtonId, Screens, skinCardRect } from '../ui/Screens';
+import { ButtonId, Screens, skinCardRect, choiceCardRect } from '../ui/Screens';
 import { SaveSystem } from '../systems/SaveSystem';
 import { KeyValueStorage, SafeStorage } from '../platform/Storage';
 import { SKINS, SkinDef, SkinSystem } from '../systems/SkinSystem';
@@ -141,7 +141,7 @@ export class Boot extends Component {
             const sim = this.sim;
             if (!this.rewardRecorded && sim.lastResult) {
                 this.rewardRecorded = true;
-                const rec = this.save.recordRound(sim.lastResult.score, sim.lastResult.survivalTime);
+                const rec = this.save.recordRound(sim.lastResult.score, sim.lastResult.survivalTime, sim.lastResult.coinMultiplier);
                 this.lastCoinsEarned = rec.coinsEarned;
                 sim.bestScore = this.save.data.bestScore;
                 sim.lastResult.bestScore = this.save.data.bestScore;
@@ -232,6 +232,7 @@ export class Boot extends Component {
             case 'again':
                 this.screens.confirmRestart = false;
                 this.rewardRecorded = false;
+                sim.skin = this.save.selectedSkin;
                 sim.startRound();
                 break;
             case 'sound':
@@ -249,7 +250,8 @@ export class Boot extends Component {
                 if (this.screens.confirmRestart) {
                     this.screens.confirmRestart = false;
                     this.rewardRecorded = false;
-                    sim.startRound();
+                    sim.skin = this.save.selectedSkin;
+                sim.startRound();
                 } else {
                     this.screens.confirmRestart = true;
                 }
@@ -261,6 +263,11 @@ export class Boot extends Component {
             case 'skins':
                 this.skinNotice = '';
                 sim.openSkins();
+                break;
+            case 'pick0':
+            case 'pick1':
+            case 'pick2':
+                sim.chooseItem(Number(id.slice(4)));
                 break;
             case 'skinBack':
                 sim.closeSkins();
@@ -320,7 +327,7 @@ export class Boot extends Component {
             this.overlay.fill();
         }
 
-        if (sim.state === 'PAUSED' || sim.state === 'RESULT') {
+        if (sim.state === 'PAUSED' || sim.state === 'RESULT' || sim.state === 'CHOICE') {
             this.overlay.fillColor = new Color(5, 7, 15, 170);
             this.overlay.rect(-this.drawnWidth / 2, -this.drawnHeight / 2, this.drawnWidth, this.drawnHeight);
             this.overlay.fill();
@@ -335,8 +342,23 @@ export class Boot extends Component {
             this.overlay.stroke();
         }
 
+        if (sim.state === 'CHOICE') {
+            const o = this.overlay;
+            sim.choiceOffers.forEach((item, i) => {
+                const r = choiceCardRect(i);
+                const rc = item.rarity === '史诗' ? C.coin : item.rarity === '稀有' ? C.combo : C.energy;
+                o.fillColor = new Color(20, 30, 52, 240);
+                this.roundRect(o, r.x - r.w / 2, r.y - r.h / 2, r.w, r.h, 20);
+                o.fill();
+                o.lineWidth = 3;
+                o.strokeColor = hex(rc);
+                this.roundRect(o, r.x - r.w / 2, r.y - r.h / 2, r.w, r.h, 20);
+                o.stroke();
+            });
+        }
+
         for (const b of this.screens.buttons(sim.state, this.audio.enabled)) {
-            if (b.skinIndex !== undefined) {
+            if (b.skinIndex !== undefined || b.pickIndex !== undefined) {
                 continue;
             }
             const o = this.overlay;
@@ -363,6 +385,24 @@ export class Boot extends Component {
             g.fillColor = hex(p.color, Math.round(230 * t));
             g.circle(p.x, p.y, p.size * t + 0.5);
             g.fill();
+        }
+        for (const pool of sim.poisonPools) {
+            const t = 1 - pool.age / pool.life;
+            g.fillColor = hex('#7CFF4F', Math.round(255 * (0.18 * t + 0.05)));
+            g.circle(pool.x, pool.y, pool.radius);
+            g.fill();
+            g.lineWidth = 2;
+            g.strokeColor = hex('#7CFF4F', Math.round(255 * (0.6 * t + 0.1)));
+            g.circle(pool.x, pool.y, pool.radius);
+            g.stroke();
+        }
+        for (const a of sim.arcs) {
+            g.lineWidth = 3;
+            g.strokeColor = hex('#F0D6FF', Math.round(255 * (1 - a.age / a.life)));
+            g.moveTo(a.x1, a.y1);
+            g.lineTo((a.x1 + a.x2) / 2 - (a.y2 - a.y1) * 0.15, (a.y1 + a.y2) / 2 + (a.x2 - a.x1) * 0.15);
+            g.lineTo(a.x2, a.y2);
+            g.stroke();
         }
         this.drawEnergyParticles(g);
 
@@ -670,7 +710,7 @@ export class Boot extends Component {
             g.strokeColor = selected ? ENERGY : hex(C.text, 70);
             this.roundRect(g, r.x - r.w / 2, r.y - r.h / 2, r.w, r.h, 18);
             g.stroke();
-            this.drawSkinPreview(g, skin, r.x - 78, r.y + 8, 40, !unlocked);
+            this.drawSkinPreview(g, skin, r.x - 92, r.y + 18, 34, !unlocked);
         });
     }
 
@@ -702,7 +742,7 @@ export class Boot extends Component {
         const base = hurt ? DANGER : skinMain;
         const dead = sim.state === 'RESULT';
         const ringRadius = core.radius + 22;
-        const running = sim.state === 'RUNNING' || sim.state === 'PAUSED';
+        const running = sim.state === 'RUNNING' || sim.state === 'PAUSED' || sim.state === 'CHOICE';
         const ratio = sim.chargeRatio;
 
         this.drawChargeField(g);
@@ -851,7 +891,7 @@ export class Boot extends Component {
             put('coins', '', 0, 78, 30, TEXT);
         }
 
-        if (sim.state === 'RUNNING' || sim.state === 'PAUSED') {
+        if (sim.state === 'RUNNING' || sim.state === 'PAUSED' || sim.state === 'CHOICE') {
             put('score', String(sim.score), 0, top - 70, 56, TEXT);
             put('hp', 'HP ' + sim.core.hp + ' / ' + sim.core.maxHp, -280, top - 70, 30, sim.core.hp <= 1 ? DANGER : TEXT);
             const combo = sim.combo.count;
@@ -897,18 +937,19 @@ export class Boot extends Component {
                 const r = skinCardRect(i);
                 const unlocked = this.save.isUnlocked(skin.id);
                 const selected = this.save.selectedSkin === skin.id;
-                put('skinName' + i, skin.name, r.x + 48, r.y + 36, 26, unlocked ? TEXT : hex(C.text, 180));
+                put('skinName' + i, skin.name, r.x + 40, r.y + 46, 26, unlocked ? TEXT : hex(C.text, 180));
                 if (selected) {
-                    put('skinState' + i, '使用中', r.x + 48, r.y - 8, 24, ENERGY);
+                    put('skinState' + i, '使用中', r.x + 40, r.y + 8, 22, ENERGY);
                     put('skinSub' + i, '', 0, 0, 20, TEXT);
                 } else if (unlocked) {
-                    put('skinState' + i, '点击选择', r.x + 48, r.y - 8, 22, TEXT);
+                    put('skinState' + i, '点击选择', r.x + 40, r.y + 8, 22, TEXT);
                     put('skinSub' + i, '', 0, 0, 20, TEXT);
                 } else {
                     const afford = this.save.coins >= skin.price;
-                    put('skinState' + i, skin.price + ' 金币', r.x + 48, r.y - 4, 24, afford ? hex(C.coin) : DANGER);
-                    put('skinSub' + i, afford ? '点击解锁' : '金币不足', r.x + 48, r.y - 38, 20, afford ? TEXT : hex(C.danger, 215));
+                    put('skinState' + i, skin.price + ' 金币', r.x + 40, r.y + 10, 22, afford ? hex(C.coin) : DANGER);
+                    put('skinSub' + i, afford ? '点击解锁' : '金币不足', r.x + 40, r.y - 16, 18, afford ? TEXT : hex(C.danger, 215));
                 }
+                put('skinMech' + i, skin.mechanicShort, r.x, r.y - 58, 16, unlocked ? ENERGY : hex(C.energy, 150));
             });
         } else {
             put('skinTitle', '', 0, 0, 56, TEXT);
@@ -918,6 +959,38 @@ export class Boot extends Component {
                 put('skinName' + i, '', 0, 0, 26, TEXT);
                 put('skinState' + i, '', 0, 0, 24, TEXT);
                 put('skinSub' + i, '', 0, 0, 20, TEXT);
+                put('skinMech' + i, '', 0, 0, 16, TEXT);
+            }
+        }
+
+        if (sim.state === 'CHOICE') {
+            put('choiceTitle', '选择一个道具', 0, 400, 48, TEXT);
+            put('choiceSub', '本局有效 · 战斗已暂停', 0, 345, 24, hex(C.text, 190));
+            for (let i = 0; i < 3; i++) {
+                const item = sim.choiceOffers[i];
+                const r = choiceCardRect(i);
+                if (!item) {
+                    put('itemName' + i, '', 0, 0, 36, TEXT);
+                    put('itemRarity' + i, '', 0, 0, 24, TEXT);
+                    put('itemDesc' + i, '', 0, 0, 22, TEXT);
+                    put('itemStack' + i, '', 0, 0, 20, TEXT);
+                    continue;
+                }
+                const rc = item.rarity === '史诗' ? hex(C.coin) : item.rarity === '稀有' ? COMBO : ENERGY;
+                const owned = sim.items.count(item.id);
+                put('itemName' + i, item.name, r.x - 60, r.y + 40, 36, rc);
+                put('itemRarity' + i, item.rarity, r.x + 210, r.y + 42, 24, rc);
+                put('itemDesc' + i, item.desc, r.x, r.y - 8, 22, TEXT);
+                put('itemStack' + i, owned > 0 ? '已拥有 ' + owned + ' / ' + item.maxStacks : '最多 ' + item.maxStacks + ' 层', r.x, r.y - 52, 20, hex(C.text, 180));
+            }
+        } else {
+            put('choiceTitle', '', 0, 0, 48, TEXT);
+            put('choiceSub', '', 0, 0, 24, TEXT);
+            for (let i = 0; i < 3; i++) {
+                put('itemName' + i, '', 0, 0, 36, TEXT);
+                put('itemRarity' + i, '', 0, 0, 24, TEXT);
+                put('itemDesc' + i, '', 0, 0, 22, TEXT);
+                put('itemStack' + i, '', 0, 0, 20, TEXT);
             }
         }
 

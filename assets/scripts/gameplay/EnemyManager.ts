@@ -102,6 +102,9 @@ export class EnemyManager {
     }
 
     /** Moves every alive enemy straight toward the core. */
+    /** Optional extra speed multiplier from items. */
+    speedFactor: ((enemy: Enemy, distToCore: number) => number) | null = null;
+
     move(dt: number, coreX: number, coreY: number, speedMultiplier = 1): void {
         for (const enemy of this.enemies) {
             if (!enemy.alive) {
@@ -113,7 +116,18 @@ export class EnemyManager {
             if (dist <= 0.0001) {
                 continue;
             }
-            const step = Math.min(dist, enemy.speed * speedMultiplier * dt);
+            let factor = speedMultiplier;
+            if (enemy.stunTime > 0) {
+                enemy.stunTime = Math.max(0, enemy.stunTime - dt);
+                factor = 0;
+            } else if (enemy.slowTime > 0) {
+                enemy.slowTime = Math.max(0, enemy.slowTime - dt);
+                factor *= enemy.slowFactor;
+            }
+            if (this.speedFactor) {
+                factor *= this.speedFactor(enemy, dist);
+            }
+            const step = Math.min(dist, enemy.speed * factor * dt);
             enemy.x += (dx / dist) * step;
             enemy.y += (dy / dist) * step;
             if (enemy.hitFlash > 0) {

@@ -15,6 +15,16 @@ export interface Enemy {
     hitFlash: number;
     /** True when this enemy was created by an armored split. */
     fromSplit: boolean;
+    /** Seconds of slow left (frost effects). */
+    slowTime: number;
+    /** Speed multiplier while slowed. */
+    slowFactor: number;
+    /** Seconds of stun left (cannot move). */
+    stunTime: number;
+    /** Burn damage pending (lava skin). */
+    burnTime: number;
+    /** Marked by 死亡标记: next damage +1. */
+    marked: boolean;
 }
 
 export function createEnemy(id: number, type: EnemyType, x: number, y: number, fromSplit = false): Enemy {
@@ -31,6 +41,11 @@ export function createEnemy(id: number, type: EnemyType, x: number, y: number, f
         alive: true,
         hitFlash: 0,
         fromSplit,
+        slowTime: 0,
+        slowFactor: 1,
+        stunTime: 0,
+        burnTime: 0,
+        marked: false,
     };
 }
 
@@ -48,5 +63,10 @@ export function resetEnemy(enemy: Enemy, id: number, type: EnemyType, x: number,
     enemy.alive = true;
     enemy.hitFlash = 0;
     enemy.fromSplit = fromSplit;
+    enemy.slowTime = 0;
+    enemy.slowFactor = 1;
+    enemy.stunTime = 0;
+    enemy.burnTime = 0;
+    enemy.marked = false;
     return enemy;
 }

@@ -21,7 +21,7 @@ const { GameConfig } = __require("assets/scripts/core/GameConfig.js");
 const { ComboSystem } = __require("assets/scripts/gameplay/ComboSystem.js");
 const { GameSimulation } = __require("assets/scripts/gameplay/GameSimulation.js");
 const { ToneSynth } = __require("assets/scripts/systems/ToneSynth.js");
-const { Screens, skinCardRect } = __require("assets/scripts/ui/Screens.js");
+const { Screens, skinCardRect, choiceCardRect } = __require("assets/scripts/ui/Screens.js");
 const { SaveSystem } = __require("assets/scripts/systems/SaveSystem.js");
 const { SafeStorage } = __require("assets/scripts/platform/Storage.js");
 const { SKINS, SkinSystem } = __require("assets/scripts/systems/SkinSystem.js");
@@ -471,19 +471,20 @@ function drawSkinScreen() {
         ctx.lineWidth = selected ? 4 : 2;
         ctx.strokeStyle = selected ? C.energy : 'rgba(234, 242, 255, 0.28)';
         ctx.stroke();
-        drawSkinPreview(skin, r.x - 78, r.y + 8, 40, !unlocked);
-        text(skin.name, r.x + 48, r.y + 36, 26, unlocked ? C.text : rgba(C.text, 0.7));
+        drawSkinPreview(skin, r.x - 92, r.y + 18, 34, !unlocked);
+        text(skin.name, r.x + 40, r.y + 46, 26, unlocked ? C.text : rgba(C.text, 0.7));
         if (selected) {
-            text('使用中', r.x + 48, r.y - 8, 24, C.energy);
+            text('使用中', r.x + 40, r.y + 8, 22, C.energy);
         }
         else if (unlocked) {
-            text('点击选择', r.x + 48, r.y - 8, 22, C.text);
+            text('点击选择', r.x + 40, r.y + 8, 22, C.text);
         }
         else {
             const afford = save.coins >= skin.price;
-            text(skin.price + ' 金币', r.x + 48, r.y - 4, 24, afford ? C.coin : C.danger);
-            text(afford ? '点击解锁' : '金币不足', r.x + 48, r.y - 38, 20, afford ? C.text : rgba(C.danger, 0.85));
+            text(skin.price + ' 金币', r.x + 40, r.y + 10, 22, afford ? C.coin : C.danger);
+            text(afford ? '点击解锁' : '金币不足', r.x + 40, r.y - 16, 18, afford ? C.text : rgba(C.danger, 0.85));
         }
+        text(skin.mechanicShort, r.x, r.y - 58, 16, unlocked ? C.energy : rgba(C.energy, 0.6));
     });
     if (skinNotice) {
         text(skinNotice, 0, -440, 24, C.coin);
@@ -506,9 +507,55 @@ function onSkinCard(index) {
         skinNotice = '金币不足，需要 ' + skin.price + ' 金币';
     }
 }
+function rarityColor(r) {
+    return r === '史诗' ? C.coin : r === '稀有' ? C.combo : C.energy;
+}
+function drawChoiceScreen() {
+    ctx.fillStyle = 'rgba(5, 7, 15, 0.72)';
+    ctx.fillRect(-viewW / 2, -viewH / 2, viewW, viewH);
+    text('选择一个道具', 0, 400, 48, C.text);
+    text('本局有效 · 战斗已暂停', 0, 345, 24, rgba(C.text, 0.75));
+    sim.choiceOffers.forEach((item, i) => {
+        const r = choiceCardRect(i);
+        const rc = rarityColor(item.rarity);
+        roundRect(r.x - r.w / 2, -r.y - r.h / 2, r.w, r.h, 20);
+        ctx.fillStyle = 'rgba(20, 30, 52, 0.94)';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = rc;
+        ctx.stroke();
+        text(item.name, r.x - 60, r.y + 40, 36, rc);
+        text(item.rarity, r.x + 210, r.y + 42, 24, rc);
+        text(item.desc, r.x, r.y - 8, 22, C.text);
+        const owned = sim.items.count(item.id);
+        text(owned > 0 ? '已拥有 ' + owned + ' / ' + item.maxStacks : '最多 ' + item.maxStacks + ' 层', r.x, r.y - 52, 20, rgba(C.text, 0.7));
+    });
+}
+function drawRunEffects() {
+    for (const pool of sim.poisonPools) {
+        const t = 1 - pool.age / pool.life;
+        circle(pool.x, -pool.y, pool.radius);
+        ctx.fillStyle = rgba('#7CFF4F', 0.18 * t + 0.05);
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = rgba('#7CFF4F', 0.6 * t + 0.1);
+        ctx.stroke();
+    }
+    for (const a of sim.arcs) {
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = rgba('#F0D6FF', 1 - a.age / a.life);
+        ctx.beginPath();
+        ctx.moveTo(a.x1, -a.y1);
+        const mx = (a.x1 + a.x2) / 2 + (a.y2 - a.y1) * 0.15;
+        const my = (a.y1 + a.y2) / 2 - (a.x2 - a.x1) * 0.15;
+        ctx.lineTo(mx, -my);
+        ctx.lineTo(a.x2, -a.y2);
+        ctx.stroke();
+    }
+}
 function drawButtons() {
     for (const b of screens.buttons(sim.state, audio.enabled)) {
-        if (b.skinIndex !== undefined)
+        if (b.skinIndex !== undefined || b.pickIndex !== undefined)
             continue;
         const primary = b.id === 'start' || b.id === 'again' || b.id === 'resume' || b.id === 'skins';
         roundRect(b.x - b.w / 2, -b.y - b.h / 2, b.w, b.h, 16);
@@ -548,6 +595,7 @@ function draw() {
             ctx.fillStyle = rgba(p.color, 0.9 * t);
             ctx.fill();
         }
+        drawRunEffects();
         drawEnergyParticles();
         for (const fx of sim.deathFx) {
             const t = fx.age / fx.life;
@@ -642,6 +690,9 @@ function draw() {
         text('金币 +' + lastCoinsEarned + '（基础 ' + reward.base + ' + 分数 ' + reward.scorePart + ' + 生存 ' + reward.survivalPart + '）', 0, -110, 24, C.coin);
         text('金币 ' + save.data.totalCoins, 0, -146, 26, C.coin);
     }
+    if (sim.state === 'CHOICE') {
+        drawChoiceScreen();
+    }
     drawButtons();
     ctx.restore();
 }
@@ -652,6 +703,7 @@ function activate(id) {
         case 'again':
             screens.confirmRestart = false;
             rewardRecorded = false;
+            sim.skin = save.selectedSkin;
             sim.startRound();
             break;
         case 'sound':
@@ -669,6 +721,7 @@ function activate(id) {
             if (screens.confirmRestart) {
                 screens.confirmRestart = false;
                 rewardRecorded = false;
+                sim.skin = save.selectedSkin;
                 sim.startRound();
             }
             else {
@@ -682,6 +735,11 @@ function activate(id) {
         case 'skins':
             skinNotice = '';
             sim.openSkins();
+            break;
+        case 'pick0':
+        case 'pick1':
+        case 'pick2':
+            sim.chooseItem(Number(id.slice(4)));
             break;
         case 'skinBack':
             sim.closeSkins();
@@ -767,7 +825,7 @@ sim.events.on('gameOver', () => {
     audio.play('gameover');
     if (!rewardRecorded && sim.lastResult) {
         rewardRecorded = true;
-        const rec = save.recordRound(sim.lastResult.score, sim.lastResult.survivalTime);
+        const rec = save.recordRound(sim.lastResult.score, sim.lastResult.survivalTime, sim.lastResult.coinMultiplier);
         lastCoinsEarned = rec.coinsEarned;
         sim.bestScore = save.data.bestScore;
         sim.lastResult.bestScore = save.data.bestScore;
@@ -1062,6 +1120,7 @@ const { PlayerCore } = __require("assets/scripts/gameplay/PlayerCore.js");
 const { Shockwave } = __require("assets/scripts/gameplay/Shockwave.js");
 const { DifficultySystem } = __require("assets/scripts/systems/DifficultySystem.js");
 const { ScoreSystem } = __require("assets/scripts/systems/ScoreSystem.js");
+const { ROGUELIKE, RunItems } = __require("assets/scripts/gameplay/Items.js");
 /**
  * Engine-independent rules: core, enemies, hold-to-charge / release-to-fire
  * shockwave, explosions, splits, chain queue, HP, score, combo, difficulty,
@@ -1081,6 +1140,23 @@ class GameSimulation {
         /** Visual-only release burst. Null when nothing is showing. */
         this.releaseFx = null;
         this.chargeSpawnAcc = 0;
+        // Roguelike items (current run only).
+        this.items = new RunItems();
+        /** Items currently offered while state is CHOICE. */
+        this.choiceOffers = [];
+        this.killsTowardChoice = 0;
+        this.pendingChoices = 0;
+        this.killsThisRun = 0;
+        this.shotsFired = 0;
+        this.shields = 0;
+        this.restartUsed = false;
+        this.orbitalTimer = 0;
+        this.pendingEchoes = [];
+        /** Poison pools left by the venom skin. */
+        this.arcs = [];
+        this.poisonPools = [];
+        /** Skin used for this run. Set by the view before starting a round. */
+        this.skin = 'default';
         this.state = 'HOME';
         this.round = 0;
         this.survivalTime = 0;
@@ -1105,6 +1181,7 @@ class GameSimulation {
         this.lastFrameChainEvents = 0;
         this.maxFrameChainEvents = 0;
         this.chain = new ChainQueue();
+        this.pendingEchoDamage = [];
         this.random = random;
         this.enemyManager = new EnemyManager(random);
     }
@@ -1117,21 +1194,56 @@ class GameSimulation {
     get difficulty() {
         return DifficultySystem.at(this.survivalTime);
     }
+    /** Seconds of holding to reach full charge, after items. */
+    get chargeFullTime() {
+        return GameConfig.charge.fullTime * Math.pow(0.8, this.items.count('fast_condense'));
+    }
     /** 0..1 charge progress. */
     get chargeRatio() {
         if (!this.charging) {
             return 0;
         }
-        return Math.max(0, Math.min(1, this.chargeTime / GameConfig.charge.fullTime));
+        let ratio = this.chargeTime / this.chargeFullTime + 0.25 * this.items.count('pre_charge');
+        if (this.items.has('early_full') && ratio >= 0.8) {
+            ratio = 1;
+        }
+        return Math.max(0, Math.min(1, ratio));
+    }
+    get minShockwaveRadius() {
+        let r = GameConfig.charge.minRadius + 40 * this.items.count('base_expand');
+        r *= Math.pow(1.12, this.items.count('global_expand'));
+        return r * this.growthMultiplier;
+    }
+    get maxShockwaveRadius() {
+        let r = GameConfig.shockwave.maxRadius * Math.pow(1.18, this.items.count('wide_shock'));
+        r *= Math.pow(1.12, this.items.count('global_expand'));
+        return r * this.growthMultiplier;
+    }
+    get growthMultiplier() {
+        return this.items.has('growth_shock') ? 1 + 0.03 * this.items.picks : 1;
     }
     /** Radius the shockwave would reach if released now. */
     get chargeRadius() {
-        const { minRadius } = GameConfig.charge;
-        return minRadius + (GameConfig.shockwave.maxRadius - minRadius) * this.chargeRatio;
+        const min = this.minShockwaveRadius;
+        const max = Math.max(min, this.maxShockwaveRadius);
+        let radius = min + (max - min) * this.chargeRatio;
+        if (this.charging && this.chargeRatio >= 1) {
+            if (this.items.has('overload_range')) {
+                radius += 80;
+            }
+            if (this.items.has('long_hold')) {
+                const extraTime = Math.max(0, this.chargeTime - this.chargeFullTime);
+                radius += Math.min(60, Math.floor(extraTime / 0.5) * 20);
+            }
+        }
+        return radius;
+    }
+    get cooldownDuration() {
+        return GameConfig.shockwave.cooldown * Math.pow(0.85, this.items.count('quick_recharge'));
     }
     /** 0 when ready, 1 right after firing. */
     get cooldownRatio() {
-        return Math.max(0, Math.min(1, this.cooldownLeft / GameConfig.shockwave.cooldown));
+        return Math.max(0, Math.min(1, this.cooldownLeft / this.cooldownDuration));
     }
     setBounds(halfWidth, halfHeight) {
         if (halfWidth > 0) {
@@ -1175,6 +1287,17 @@ class GameSimulation {
         this.lastFrameChainEvents = 0;
         this.maxFrameChainEvents = 0;
         this.lastResult = null;
+        this.items.reset();
+        this.choiceOffers = [];
+        this.killsTowardChoice = 0;
+        this.pendingChoices = 0;
+        this.killsThisRun = 0;
+        this.shotsFired = 0;
+        this.shields = 0;
+        this.restartUsed = false;
+        this.orbitalTimer = 0;
+        this.pendingEchoes = [];
+        this.poisonPools.length = 0;
         this.setState('RUNNING');
         this.events.emit('roundStart', { round: this.round });
     }
@@ -1249,11 +1372,24 @@ class GameSimulation {
         }
         const charge = this.chargeRatio;
         const radius = this.chargeRadius;
+        const full = charge >= 1;
         this.charging = false;
         this.chargeTime = 0;
-        this.shockwaves.push(new Shockwave(radius, charge, GameConfig.shockwave.baseDamage));
+        this.shotsFired++;
+        this.fireShockwave(radius, charge, false);
         this.startReleaseFx(charge, radius);
-        this.cooldownLeft = GameConfig.shockwave.cooldown;
+        let cooldown = this.cooldownDuration;
+        if (full && this.items.has('full_refund')) {
+            cooldown *= 0.5;
+        }
+        if (charge < 0.3 && this.items.has('light_rapid')) {
+            cooldown *= 0.6;
+        }
+        if (this.items.has('triple_rhythm') && this.shotsFired % 3 === 0) {
+            cooldown = 0;
+        }
+        this.cooldownLeft = cooldown;
+        this.onReleaseEffects(charge, radius);
         this.events.emit('shockwave', { radius, charge });
         return 'shockwave';
     }
@@ -1298,12 +1434,24 @@ class GameSimulation {
         }
         this.core.update(dt);
         this.combo.update(dt);
-        this.enemyManager.updateSpawning(dt, this.halfWidth, this.halfHeight, diff.interval, diff.maxAlive, diff.weights);
+        const spawnInterval = diff.interval * Math.pow(1.15, this.items.count('sparse_assault'));
+        this.enemyManager.speedFactor = (enemy, dist) => {
+            let f = Math.pow(0.88, this.items.count('time_stick'));
+            if (this.items.has('weak_aura') && dist <= 180) {
+                f *= 0.7;
+            }
+            return f;
+        };
+        this.enemyManager.updateSpawning(dt, this.halfWidth, this.halfHeight, spawnInterval, diff.maxAlive, diff.weights);
         this.enemyManager.move(dt, this.core.x, this.core.y, diff.speedMultiplier);
+        this.updateRunEffects(dt);
         this.checkCoreContacts();
         this.updateShockwaves(dt);
         this.resolveChain();
+        this.applyEchoDamage();
+        this.resolveChain();
         this.enemyManager.collectDead();
+        this.maybeOfferChoice();
         if (this.core.dead) {
             this.finishRound();
         }
@@ -1323,6 +1471,7 @@ class GameSimulation {
             survivalTime: this.survivalTime,
             maxCombo: this.combo.maxCount,
             survivalBonus: bonus,
+            coinMultiplier: Math.pow(1.3, this.items.count('bounty_core')),
         };
         this.setState('RESULT');
         this.events.emit('gameOver', {
@@ -1336,17 +1485,64 @@ class GameSimulation {
     debugSpawn(type, x, y) {
         return this.enemyManager.spawn(type, x, y);
     }
+    fireShockwave(radius, charge, echo) {
+        const wave = new Shockwave(radius, charge, GameConfig.shockwave.baseDamage);
+        wave.echo = echo;
+        wave.lingerTime = this.items.has('lingering_field') ? 0.6 : 0;
+        wave.returns = this.skin === 'gold';
+        this.shockwaves.push(wave);
+        return wave;
+    }
+    onReleaseEffects(charge, radius) {
+        if (this.items.has('nova')) {
+            this.damageArea(this.core.x, this.core.y, 100, 1);
+        }
+        if (charge < 0.35 && this.items.has('light_burst')) {
+            this.chain.push({ kind: 'explosion', x: this.core.x, y: this.core.y, radius: 130, damage: 1 });
+        }
+        if (this.items.has('double_wave')) {
+            this.pendingEchoes.push({ time: 0.28, radius: radius * 0.7, charge, damage: 1 });
+        }
+    }
+    damageArea(x, y, radius, damage) {
+        for (const e of this.enemyManager.enemies.slice()) {
+            if (e.alive && CollisionManager.inExplosion(e, x, y, radius)) {
+                this.damageEnemy(e, damage, 'effect');
+            }
+        }
+    }
     updateShockwaves(dt) {
+        for (const echo of this.pendingEchoes) {
+            echo.time -= dt;
+        }
+        const ready = this.pendingEchoes.filter((e) => e.time <= 0);
+        this.pendingEchoes = this.pendingEchoes.filter((e) => e.time > 0);
+        for (const e of ready) {
+            this.fireShockwave(e.radius, e.charge, true);
+        }
         for (const wave of this.shockwaves) {
             if (!wave.active) {
                 continue;
             }
             wave.update(dt);
-            if (!wave.expanding && wave.radius < wave.maxRadius) {
-                wave.radius = wave.maxRadius;
-            }
+            const outwardDone = wave.consumeOutwardEnd();
             for (const enemy of this.enemyManager.enemies) {
-                if (!enemy.alive || wave.hasHit(enemy.id)) {
+                if (!enemy.alive) {
+                    continue;
+                }
+                const dist = CollisionManager.distance(enemy.x, enemy.y, this.core.x, this.core.y);
+                if (wave.returning) {
+                    // Gold skin: the ring shrinks back and hits again when it passes an enemy.
+                    if (wave.hasReturnHit(enemy.id)) {
+                        continue;
+                    }
+                    if (dist - enemy.radius <= wave.radius && dist + enemy.radius >= wave.radius - 40) {
+                        wave.markReturnHit(enemy.id);
+                        this.onShockwaveHit(enemy, wave, dist);
+                    }
+                    continue;
+                }
+                if (wave.hasHit(enemy.id)) {
                     continue;
                 }
                 if (!CollisionManager.shockwaveCanReach(enemy, this.core.x, this.core.y, wave.maxRadius)) {
@@ -1354,7 +1550,38 @@ class GameSimulation {
                 }
                 if (CollisionManager.shockwaveReached(enemy, this.core.x, this.core.y, wave.radius)) {
                     wave.markHit(enemy.id);
-                    this.damageEnemy(enemy, wave.damage, 'shockwave');
+                    this.onShockwaveHit(enemy, wave, dist);
+                }
+            }
+            if (this.skin === 'blackhole' && wave.expanding) {
+                // Black hole skin: the expanding ring drags enemies inward.
+                for (const enemy of this.enemyManager.enemies) {
+                    if (!enemy.alive) {
+                        continue;
+                    }
+                    const dx = enemy.x - this.core.x;
+                    const dy = enemy.y - this.core.y;
+                    const dist = Math.hypot(dx, dy);
+                    if (dist > this.core.radius + 4 && dist <= wave.radius + 60) {
+                        const pull = Math.min(dist - this.core.radius - 2, 90 * dt);
+                        enemy.x -= (dx / dist) * pull;
+                        enemy.y -= (dy / dist) * pull;
+                    }
+                }
+            }
+            if (outwardDone && this.items.has('gravity_residue')) {
+                for (const enemy of this.enemyManager.enemies) {
+                    if (!enemy.alive) {
+                        continue;
+                    }
+                    const dx = enemy.x - this.core.x;
+                    const dy = enemy.y - this.core.y;
+                    const dist = Math.hypot(dx, dy) || 1;
+                    if (dist - enemy.radius <= wave.maxRadius) {
+                        const pull = Math.min(50, Math.max(0, dist - this.core.radius - enemy.radius));
+                        enemy.x -= (dx / dist) * pull;
+                        enemy.y -= (dy / dist) * pull;
+                    }
                 }
             }
         }
@@ -1364,6 +1591,103 @@ class GameSimulation {
             }
         }
     }
+    onShockwaveHit(enemy, wave, dist) {
+        const it = this.items;
+        let damage = wave.damage + it.count('sharp');
+        if (wave.charge >= 1) {
+            damage += 2 * it.count('charged_heavy');
+        }
+        if (enemy.type === 'ARMORED') {
+            damage += it.count('armor_break');
+        }
+        if (enemy.type === 'RUSHER') {
+            damage += it.count('rusher_hunter');
+        }
+        if (dist <= 150) {
+            damage += it.count('close_blast');
+        }
+        if (dist >= 300) {
+            damage += it.count('far_blast');
+        }
+        if (this.core.hp === 1) {
+            damage += 2 * it.count('last_stand');
+        }
+        if (this.combo.count >= 10) {
+            damage += it.count('combo_power');
+        }
+        if (it.has('opening_edge') && this.shotsFired <= 3 && !wave.echo) {
+            damage += 1;
+        }
+        const critChance = Math.min(0.6, 0.2 * it.count('crit'));
+        if (critChance > 0 && this.random() < critChance) {
+            damage *= 2;
+        }
+        if (enemy.marked) {
+            damage += 1;
+            enemy.marked = false;
+        }
+        if (it.has('executioner') && enemy.hp <= 1) {
+            damage = Math.max(damage, enemy.hp);
+        }
+        const hpBefore = enemy.hp;
+        this.damageEnemy(enemy, damage, 'shockwave');
+        if (this.skin === 'plasma') {
+            this.arcToNearest(enemy);
+        }
+        if (!enemy.alive) {
+            return;
+        }
+        // Survived the hit.
+        if (it.has('frost_round')) {
+            enemy.slowTime = 1.5;
+            enemy.slowFactor = 0.6;
+        }
+        if (this.skin === 'frost') {
+            enemy.slowTime = Math.max(enemy.slowTime, 2.5);
+            enemy.slowFactor = Math.min(enemy.slowFactor, 0.45);
+        }
+        if (it.has('shock_knockback')) {
+            this.pushEnemy(enemy, 60 * it.count('shock_knockback'));
+        }
+        if (this.skin === 'rainbow') {
+            this.pushEnemy(enemy, 70);
+        }
+        if (it.has('death_mark')) {
+            enemy.marked = true;
+        }
+        if (it.has('static_field') && this.random() < 0.15) {
+            enemy.stunTime = 0.8;
+        }
+        if (this.skin === 'lava' && hpBefore > 0) {
+            enemy.burnTime = 0.7;
+        }
+    }
+    pushEnemy(enemy, amount) {
+        const dx = enemy.x - this.core.x;
+        const dy = enemy.y - this.core.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        enemy.x += (dx / dist) * amount;
+        enemy.y += (dy / dist) * amount;
+    }
+    /** Plasma skin: an arc jumps from the hit enemy to the nearest other enemy. */
+    arcToNearest(from) {
+        let best = null;
+        let bestDist = 180;
+        for (const e of this.enemyManager.enemies) {
+            if (!e.alive || e === from) {
+                continue;
+            }
+            const d = Math.hypot(e.x - from.x, e.y - from.y);
+            if (d < bestDist) {
+                bestDist = d;
+                best = e;
+            }
+        }
+        if (best) {
+            this.arcs.push({ x1: from.x, y1: from.y, x2: best.x, y2: best.y, age: 0, life: 0.18 });
+            this.damageEnemy(best, 1, 'effect');
+        }
+    }
     checkCoreContacts() {
         for (const enemy of this.enemyManager.enemies) {
             if (!enemy.alive) {
@@ -1371,7 +1695,22 @@ class GameSimulation {
             }
             if (CollisionManager.touchesCore(enemy, this.core.x, this.core.y, this.core.radius)) {
                 enemy.alive = false;
+                if (this.items.has('contact_counter')) {
+                    this.chain.push({ kind: 'explosion', x: this.core.x, y: this.core.y, radius: 140, damage: 1 });
+                }
+                if (this.shields > 0) {
+                    this.shields--;
+                    this.events.emit('coreHit', { hp: this.core.hp, enemyType: enemy.type });
+                    continue;
+                }
                 this.core.takeDamage(GameConfig.enemies[enemy.type].contactDamage);
+                if (this.core.dead && this.items.has('emergency_restart') && !this.restartUsed) {
+                    this.restartUsed = true;
+                    this.core.hp = 1;
+                }
+                if (this.items.has('hurt_recharge')) {
+                    this.cooldownLeft = 0;
+                }
                 this.addShake(GameConfig.feedback.shakeCoreHit);
                 this.events.emit('coreHit', { hp: this.core.hp, enemyType: enemy.type });
                 if (this.core.dead) {
@@ -1407,9 +1746,19 @@ class GameSimulation {
                 y: enemy.y,
                 dirX: dx / len,
                 dirY: dy / len,
+                source,
             });
             const label = this.combo.addKill();
-            const points = this.scoring.addKill(enemy.type, source === 'explosion', this.combo.multiplier);
+            if (this.items.has('combo_extend')) {
+                this.combo.timeLeft += 0.8 * this.items.count('combo_extend');
+            }
+            let points = this.scoring.addKill(enemy.type, source === 'explosion', this.combo.multiplier);
+            const extraScore = Math.round(points * 0.25 * this.items.count('score_boost')) + (source === 'explosion' ? 8 * this.items.count('chain_bounty') : 0);
+            if (extraScore > 0) {
+                this.scoring.score += extraScore;
+                points += extraScore;
+            }
+            this.onKillEffects(enemy, source);
             this.spawnParticles(enemy.x, enemy.y, GameConfig.feedback.particlesPerDeath, colorFor(enemy.type));
             this.addShake(GameConfig.feedback.shakeKill);
             this.events.emit('enemyKilled', { type: enemy.type, x: enemy.x, y: enemy.y, source, combo: this.combo.count, points });
@@ -1431,12 +1780,16 @@ class GameSimulation {
             processed++;
             if (event.kind === 'death') {
                 if (event.type === 'BOMBER') {
+                    let radius = GameConfig.explosion.chainRadius + 40 * this.items.count('blast_radius');
+                    if (this.items.has('bomber_expert') && event.source === 'shockwave') {
+                        radius *= 2;
+                    }
                     this.chain.push({
                         kind: 'explosion',
                         x: event.x,
                         y: event.y,
-                        radius: GameConfig.explosion.chainRadius,
-                        damage: GameConfig.explosion.damage,
+                        radius,
+                        damage: GameConfig.explosion.damage + this.items.count('blast_core'),
                     });
                 }
                 else if (event.type === 'ARMORED') {
@@ -1463,6 +1816,7 @@ class GameSimulation {
             }
             else if (event.kind === 'split') {
                 const children = [];
+                const fragile = this.items.has('split_fragile');
                 const perpX = -event.dirY;
                 const perpY = event.dirX;
                 const count = GameConfig.split.count;
@@ -1475,6 +1829,9 @@ class GameSimulation {
                         wave.markHit(child.id);
                     }
                     children.push(child);
+                    if (fragile) {
+                        this.pendingEchoDamage.push(child);
+                    }
                 }
                 this.events.emit('split', { x: event.x, y: event.y, children });
             }
@@ -1596,6 +1953,172 @@ class GameSimulation {
             p.color = i % 3 === 0 ? '#FFFFFF' : GameConfig.colors.energy;
             p.kind = 'spark';
             p.active = true;
+        }
+    }
+    onKillEffects(enemy, source) {
+        const it = this.items;
+        this.killsThisRun++;
+        this.killsTowardChoice++;
+        if (this.killsTowardChoice >= ROGUELIKE.killsPerChoice) {
+            this.killsTowardChoice -= ROGUELIKE.killsPerChoice;
+            this.pendingChoices++;
+        }
+        if (it.has('kill_refund')) {
+            this.cooldownLeft = Math.max(0, this.cooldownLeft - 0.06 * it.count('kill_refund'));
+        }
+        if (it.has('periodic_repair') && this.killsThisRun % 25 === 0 && this.core.hp < this.core.maxHp) {
+            this.core.hp++;
+        }
+        if (it.has('death_echo')) {
+            let best = null;
+            let bestDist = Infinity;
+            for (const e of this.enemyManager.enemies) {
+                if (!e.alive || e === enemy) {
+                    continue;
+                }
+                const d = Math.hypot(e.x - enemy.x, e.y - enemy.y);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = e;
+                }
+            }
+            if (best) {
+                this.pendingEchoDamage.push(best);
+            }
+        }
+        if (it.has('magnet_pull')) {
+            for (const e of this.enemyManager.enemies) {
+                if (!e.alive || e === enemy) {
+                    continue;
+                }
+                const dx = enemy.x - e.x;
+                const dy = enemy.y - e.y;
+                const d = Math.hypot(dx, dy);
+                if (d > 0.001 && d <= 120) {
+                    const pull = Math.min(40, d);
+                    e.x += (dx / d) * pull;
+                    e.y += (dy / d) * pull;
+                }
+            }
+        }
+        const martyrChance = Math.min(0.75, 0.25 * it.count('martyr'));
+        if (martyrChance > 0 && (source !== 'explosion' || it.has('chain_kindling')) && this.random() < martyrChance) {
+            this.chain.push({
+                kind: 'explosion',
+                x: enemy.x,
+                y: enemy.y,
+                radius: 90 + 40 * this.items.count('blast_radius'),
+                damage: 1 + this.items.count('blast_core'),
+            });
+        }
+        if (this.skin === 'venom' && source === 'shockwave') {
+            if (this.poisonPools.length < 24) {
+                this.poisonPools.push({ x: enemy.x, y: enemy.y, radius: 70, age: 0, life: 2.5, tick: 0.6 });
+            }
+        }
+    }
+    applyEchoDamage() {
+        const list = this.pendingEchoDamage;
+        this.pendingEchoDamage = [];
+        for (const e of list) {
+            if (e.alive) {
+                this.damageEnemy(e, 1, 'effect');
+            }
+        }
+    }
+    updateRunEffects(dt) {
+        // Burns (lava skin).
+        for (const e of this.enemyManager.enemies) {
+            if (e.alive && e.burnTime > 0) {
+                e.burnTime -= dt;
+                if (e.burnTime <= 0) {
+                    e.burnTime = 0;
+                    this.damageEnemy(e, 1, 'effect');
+                }
+            }
+        }
+        // Poison pools (venom skin).
+        for (let i = this.poisonPools.length - 1; i >= 0; i--) {
+            const pool = this.poisonPools[i];
+            pool.age += dt;
+            pool.tick -= dt;
+            if (pool.tick <= 0) {
+                pool.tick += 0.6;
+                this.damageArea(pool.x, pool.y, pool.radius, 1);
+            }
+            if (pool.age >= pool.life) {
+                this.poisonPools.splice(i, 1);
+            }
+        }
+        for (let i = this.arcs.length - 1; i >= 0; i--) {
+            this.arcs[i].age += dt;
+            if (this.arcs[i].age >= this.arcs[i].life) {
+                this.arcs.splice(i, 1);
+            }
+        }
+        // Orbital mine.
+        const mines = this.items.count('orbital_mine');
+        if (mines > 0) {
+            this.orbitalTimer += dt;
+            const interval = 6 / mines;
+            if (this.orbitalTimer >= interval) {
+                this.orbitalTimer -= interval;
+                let best = null;
+                let bestDist = Infinity;
+                for (const e of this.enemyManager.enemies) {
+                    if (!e.alive) {
+                        continue;
+                    }
+                    const d = Math.hypot(e.x - this.core.x, e.y - this.core.y);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        best = e;
+                    }
+                }
+                if (best) {
+                    this.damageEnemy(best, 1, 'effect');
+                }
+            }
+        }
+    }
+    maybeOfferChoice() {
+        if (this.pendingChoices <= 0 || this.state !== 'RUNNING' || this.core.dead) {
+            return;
+        }
+        const offers = this.items.offer(this.random);
+        if (offers.length === 0) {
+            this.pendingChoices = 0;
+            return;
+        }
+        this.pendingChoices--;
+        this.choiceOffers = offers;
+        this.cancelCharge();
+        this.setState('CHOICE');
+        this.events.emit('choiceOffer', { items: offers });
+    }
+    /** Player picks one of the offered items. */
+    chooseItem(index) {
+        if (this.state !== 'CHOICE') {
+            return false;
+        }
+        const def = this.choiceOffers[index];
+        if (!def) {
+            return false;
+        }
+        this.items.add(def.id);
+        this.applyInstantItem(def.id);
+        this.choiceOffers = [];
+        this.events.emit('itemPicked', { item: def, count: this.items.count(def.id) });
+        this.setState('RUNNING');
+        return true;
+    }
+    applyInstantItem(id) {
+        if (id === 'energy_shield') {
+            this.shields++;
+        }
+        else if (id === 'core_repair') {
+            this.core.maxHpBonus = (this.core.maxHpBonus || 0) + 1;
+            this.core.hp = Math.min(this.core.maxHp, this.core.hp + 1);
         }
     }
     addShake(amount) {
@@ -1784,6 +2307,9 @@ class EnemyManager {
         this.pool = [];
         this.nextId = 1;
         this.spawnTimer = 0;
+        /** Moves every alive enemy straight toward the core. */
+        /** Optional extra speed multiplier from items. */
+        this.speedFactor = null;
         this.random = random;
     }
     setRandom(random) {
@@ -1856,7 +2382,6 @@ class EnemyManager {
         }
         return spawned;
     }
-    /** Moves every alive enemy straight toward the core. */
     move(dt, coreX, coreY, speedMultiplier = 1) {
         for (const enemy of this.enemies) {
             if (!enemy.alive) {
@@ -1868,7 +2393,19 @@ class EnemyManager {
             if (dist <= 0.0001) {
                 continue;
             }
-            const step = Math.min(dist, enemy.speed * speedMultiplier * dt);
+            let factor = speedMultiplier;
+            if (enemy.stunTime > 0) {
+                enemy.stunTime = Math.max(0, enemy.stunTime - dt);
+                factor = 0;
+            }
+            else if (enemy.slowTime > 0) {
+                enemy.slowTime = Math.max(0, enemy.slowTime - dt);
+                factor *= enemy.slowFactor;
+            }
+            if (this.speedFactor) {
+                factor *= this.speedFactor(enemy, dist);
+            }
+            const step = Math.min(dist, enemy.speed * factor * dt);
             enemy.x += (dx / dist) * step;
             enemy.y += (dy / dist) * step;
             if (enemy.hitFlash > 0) {
@@ -1966,6 +2503,11 @@ function createEnemy(id, type, x, y, fromSplit = false) {
         alive: true,
         hitFlash: 0,
         fromSplit,
+        slowTime: 0,
+        slowFactor: 1,
+        stunTime: 0,
+        burnTime: 0,
+        marked: false,
     };
 }
 /** Resets a pooled enemy for reuse. */
@@ -1982,6 +2524,11 @@ function resetEnemy(enemy, id, type, x, y, fromSplit = false) {
     enemy.alive = true;
     enemy.hitFlash = 0;
     enemy.fromSplit = fromSplit;
+    enemy.slowTime = 0;
+    enemy.slowFactor = 1;
+    enemy.stunTime = 0;
+    enemy.burnTime = 0;
+    enemy.marked = false;
     return enemy;
 }
 
@@ -2033,11 +2580,15 @@ class PlayerCore {
         this.x = 0;
         this.y = 0;
         this.radius = GameConfig.core.radius;
-        this.maxHp = GameConfig.core.hp;
+        this.maxHpBonus = 0;
         this.hp = GameConfig.core.hp;
         this.hurtTime = 0;
     }
+    get maxHp() {
+        return GameConfig.core.hp + this.maxHpBonus;
+    }
     reset() {
+        this.maxHpBonus = 0;
         this.hp = this.maxHp;
         this.hurtTime = 0;
     }
@@ -2071,12 +2622,21 @@ const { GameConfig } = __require("assets/scripts/core/GameConfig.js");
  * targetRadius depends on the charge when the shot was released.
  */
 class Shockwave {
-    constructor(targetRadius = GameConfig.shockwave.maxRadius, charge = 1, damage = GameConfig.shockwave.baseDamage) {
+    constructor(targetRadius = GameConfig.shockwave.maxRadius, charge = 1, damage = GameConfig.shockwave.baseDamage, radiusCap = Infinity) {
         this.age = 0;
         this.radius = 0;
         this.active = true;
         this.hitIds = new Set();
-        this.targetRadius = Math.max(1, Math.min(GameConfig.shockwave.maxRadius, targetRadius));
+        /** Seconds the ring stays at full radius after expanding (残留力场). */
+        this.lingerTime = 0;
+        /** Gold skin: after expanding, the ring shrinks back and can hit again. */
+        this.returns = false;
+        this.returning = false;
+        /** True for the echo wave of 双重波, so it does not echo again. */
+        this.echo = false;
+        this.finishedOut = false;
+        this.returnHitIds = new Set();
+        this.targetRadius = Math.max(1, Math.min(radiusCap, targetRadius));
         this.charge = charge;
         this.damage = damage;
         // Constant expansion speed: smaller waves finish sooner.
@@ -2089,21 +2649,63 @@ class Shockwave {
     get expanding() {
         return this.age < this.expandTime;
     }
+    get lingering() {
+        return this.age >= this.expandTime && this.age < this.expandTime + this.lingerTime;
+    }
+    /** Time from release until the outward phase (including linger) ends. */
+    get outEnd() {
+        return this.expandTime + this.lingerTime;
+    }
     /** 1 at release, 0 when the fade ends. */
     get alpha() {
         const fadeTime = GameConfig.shockwave.fadeTime;
-        if (this.age <= this.expandTime) {
+        if (this.age <= this.outEnd || this.returning) {
             return 1;
         }
-        return Math.max(0, 1 - (this.age - this.expandTime) / fadeTime);
+        return Math.max(0, 1 - (this.age - this.outEnd) / fadeTime);
     }
     update(dt) {
         this.age += dt;
-        const t = Math.min(1, this.age / this.expandTime);
-        this.radius = this.targetRadius * t;
-        if (this.age >= this.expandTime + GameConfig.shockwave.fadeTime) {
+        if (this.age < this.expandTime) {
+            this.radius = this.targetRadius * (this.age / this.expandTime);
+            return;
+        }
+        if (this.age < this.outEnd) {
+            this.radius = this.targetRadius;
+            return;
+        }
+        if (this.returns) {
+            const back = this.age - this.outEnd;
+            if (back < this.expandTime) {
+                this.returning = true;
+                this.radius = this.targetRadius * (1 - back / this.expandTime);
+                return;
+            }
+            this.returning = false;
+            this.radius = 0;
+            if (back >= this.expandTime + GameConfig.shockwave.fadeTime) {
+                this.active = false;
+            }
+            return;
+        }
+        this.radius = this.targetRadius;
+        if (this.age >= this.outEnd + GameConfig.shockwave.fadeTime) {
             this.active = false;
         }
+    }
+    /** True once, when the outward phase (including linger) has just ended. */
+    consumeOutwardEnd() {
+        if (!this.finishedOut && this.age >= this.outEnd) {
+            this.finishedOut = true;
+            return true;
+        }
+        return false;
+    }
+    hasReturnHit(enemyId) {
+        return this.returnHitIds.has(enemyId);
+    }
+    markReturnHit(enemyId) {
+        this.returnHitIds.add(enemyId);
     }
     hasHit(enemyId) {
         return this.hitIds.has(enemyId);
@@ -2142,6 +2744,136 @@ class ScoreSystem {
 }
 
 exports.ScoreSystem = ScoreSystem;
+};
+__factories["assets/scripts/gameplay/Items.js"] = function (module, exports) {
+/**
+ * Roguelike items for OVERKILL. Items last only for the current run.
+ * During a run, every `killsPerChoice` kills, the battle pauses and offers
+ * 3 distinct items; the player picks one.
+ * Each item has a different effect (not the same stat with another name).
+ */
+const ITEMS = [
+    // Damage
+    { id: 'sharp', name: '锋刃', desc: '冲击波伤害 +1', rarity: '稀有', maxStacks: 2 },
+    { id: 'charged_heavy', name: '蓄能重击', desc: '满蓄力释放的冲击波伤害 +2', rarity: '稀有', maxStacks: 1 },
+    { id: 'armor_break', name: '破甲', desc: '冲击波对装甲敌人额外 +1 伤害', rarity: '普通', maxStacks: 2 },
+    { id: 'close_blast', name: '贴身冲击', desc: '距核心 150 以内的敌人受到冲击波伤害 +1', rarity: '普通', maxStacks: 2 },
+    { id: 'far_blast', name: '远端冲击', desc: '距核心 300 以外的敌人受到冲击波伤害 +1', rarity: '普通', maxStacks: 2 },
+    { id: 'crit', name: '暴击核心', desc: '冲击波每次命中有 20% 概率伤害翻倍', rarity: '稀有', maxStacks: 2 },
+    { id: 'last_stand', name: '背水', desc: '核心只剩 1 点生命时，冲击波伤害 +2', rarity: '稀有', maxStacks: 1 },
+    { id: 'combo_power', name: '连击增幅', desc: '连击达到 10 时，冲击波伤害 +1', rarity: '普通', maxStacks: 2 },
+    { id: 'death_echo', name: '死亡回响', desc: '敌人被击杀时，对最近的另一个敌人造成 1 点伤害', rarity: '史诗', maxStacks: 1 },
+    { id: 'blast_core', name: '爆心', desc: '爆炸（含殉爆）伤害 +1', rarity: '普通', maxStacks: 2 },
+    { id: 'blast_radius', name: '爆幅', desc: '爆炸（含殉爆）半径 +40', rarity: '普通', maxStacks: 2 },
+    { id: 'split_fragile', name: '分裂脆化', desc: '装甲敌人分裂出的小敌人立即受到 1 点伤害', rarity: '稀有', maxStacks: 1 },
+    { id: 'rusher_hunter', name: '猎杀冲锋', desc: '冲击波对冲锋敌人额外 +1 伤害', rarity: '普通', maxStacks: 2 },
+    { id: 'bomber_expert', name: '引爆专家', desc: '被冲击波直接击杀的爆炸敌人，爆炸半径翻倍', rarity: '稀有', maxStacks: 1 },
+    { id: 'opening_edge', name: '开局锋芒', desc: '每局前 3 次释放的冲击波伤害 +1', rarity: '普通', maxStacks: 1 },
+    { id: 'executioner', name: '处刑', desc: '冲击波命中生命值只剩 1 的敌人时，必定直接消灭（无视其他减伤）', rarity: '稀有', maxStacks: 1 },
+    // Cooldown / fire rate
+    { id: 'quick_recharge', name: '快速回能', desc: '释放后的冷却时间 -15%', rarity: '普通', maxStacks: 3 },
+    { id: 'kill_refund', name: '击杀回流', desc: '每击杀一个敌人，当前冷却减少 0.06 秒', rarity: '普通', maxStacks: 2 },
+    { id: 'full_refund', name: '满蓄回流', desc: '满蓄力释放后，本次冷却减半', rarity: '稀有', maxStacks: 1 },
+    { id: 'hurt_recharge', name: '受伤回能', desc: '核心受伤时立即结束冷却', rarity: '稀有', maxStacks: 1 },
+    { id: 'triple_rhythm', name: '三连节奏', desc: '每第 3 次释放后不进入冷却', rarity: '史诗', maxStacks: 1 },
+    { id: 'light_rapid', name: '轻触速射', desc: '蓄力低于 30% 的释放，冷却时间 -40%', rarity: '普通', maxStacks: 1 },
+    // Charge
+    { id: 'fast_condense', name: '凝聚加速', desc: '蓄满所需时间 -20%', rarity: '普通', maxStacks: 3 },
+    { id: 'pre_charge', name: '预充能', desc: '开始蓄力时直接获得 25% 蓄力', rarity: '稀有', maxStacks: 2 },
+    { id: 'early_full', name: '提前满蓄', desc: '蓄力达到 80% 即视为满蓄力', rarity: '稀有', maxStacks: 1 },
+    { id: 'long_hold', name: '久握', desc: '满蓄力后继续按住，每 0.5 秒半径 +20，最多 +60', rarity: '稀有', maxStacks: 1 },
+    // Range
+    { id: 'base_expand', name: '基础扩张', desc: '快速松手的最小半径 +40', rarity: '普通', maxStacks: 2 },
+    { id: 'wide_shock', name: '广域冲击', desc: '满蓄力的最大半径 +18%', rarity: '普通', maxStacks: 2 },
+    { id: 'global_expand', name: '全域扩张', desc: '最小半径和最大半径都 +12%', rarity: '稀有', maxStacks: 2 },
+    { id: 'overload_range', name: '过载范围', desc: '满蓄力释放时半径额外 +80', rarity: '稀有', maxStacks: 1 },
+    { id: 'growth_shock', name: '成长冲击', desc: '本局每获得一个道具（含本道具），冲击波半径 +3%', rarity: '史诗', maxStacks: 1 },
+    // Special
+    { id: 'martyr', name: '殉爆', desc: '敌人被击杀时有 25% 概率爆炸，对周围敌人造成 1 点伤害', rarity: '稀有', maxStacks: 2 },
+    { id: 'chain_kindling', name: '连锁火种', desc: '殉爆或爆炸杀死的敌人也有 25% 概率再次殉爆', rarity: '史诗', maxStacks: 1 },
+    { id: 'frost_round', name: '寒霜弹', desc: '被冲击波命中但存活的敌人减速 40%，持续 1.5 秒', rarity: '普通', maxStacks: 1 },
+    { id: 'shock_knockback', name: '震荡击退', desc: '被冲击波命中但存活的敌人被向外推开 60', rarity: '普通', maxStacks: 2 },
+    { id: 'gravity_residue', name: '引力残留', desc: '冲击波结束后，范围内存活的敌人被向核心拉近 50', rarity: '稀有', maxStacks: 1 },
+    { id: 'energy_shield', name: '能量护盾', desc: '抵挡 1 次核心受伤', rarity: '稀有', maxStacks: 2 },
+    { id: 'core_repair', name: '核心修复', desc: '核心生命上限 +1，并回复 1 点生命', rarity: '稀有', maxStacks: 2 },
+    { id: 'periodic_repair', name: '周期修复', desc: '每击杀 25 个敌人回复 1 点生命', rarity: '稀有', maxStacks: 1 },
+    { id: 'combo_extend', name: '连击延续', desc: '连击窗口时间 +0.8 秒', rarity: '普通', maxStacks: 2 },
+    { id: 'score_boost', name: '得分增幅', desc: '击杀得分 +25%', rarity: '普通', maxStacks: 2 },
+    { id: 'chain_bounty', name: '连锁赏金', desc: '爆炸连锁击杀额外 +8 分', rarity: '普通', maxStacks: 2 },
+    { id: 'time_stick', name: '时间粘滞', desc: '所有敌人移动速度 -12%', rarity: '稀有', maxStacks: 2 },
+    { id: 'sparse_assault', name: '稀疏攻势', desc: '敌人生成间隔 +15%', rarity: '稀有', maxStacks: 2 },
+    { id: 'lingering_field', name: '残留力场', desc: '冲击波到达最大半径后停留 0.6 秒，停留期间碰到边缘的敌人也会受伤', rarity: '史诗', maxStacks: 1 },
+    { id: 'double_wave', name: '双重波', desc: '释放后 0.28 秒再发出一道半径为本次 70% 的冲击波', rarity: '史诗', maxStacks: 1 },
+    { id: 'nova', name: '新星', desc: '释放时立即对核心周围 100 范围内的敌人造成 1 点伤害', rarity: '稀有', maxStacks: 1 },
+    { id: 'death_mark', name: '死亡标记', desc: '被冲击波命中但存活的敌人被标记，下次受伤额外 +1', rarity: '稀有', maxStacks: 1 },
+    { id: 'light_burst', name: '轻蓄爆破', desc: '蓄力低于 35% 释放时，核心周围 130 范围内发生一次爆炸', rarity: '稀有', maxStacks: 1 },
+    { id: 'emergency_restart', name: '紧急重启', desc: '核心生命将归零时恢复到 1 点，每局一次', rarity: '史诗', maxStacks: 1 },
+    { id: 'bounty_core', name: '赏金核心', desc: '本局结算金币 +30%', rarity: '普通', maxStacks: 2 },
+    { id: 'contact_counter', name: '接触反爆', desc: '敌人碰到核心时，核心周围 140 范围内发生爆炸（核心仍会受伤，除非有护盾）', rarity: '稀有', maxStacks: 1 },
+    { id: 'orbital_mine', name: '轨道雷', desc: '每 6 秒自动对离核心最近的敌人造成 1 点伤害', rarity: '稀有', maxStacks: 2 },
+    { id: 'magnet_pull', name: '磁力牵引', desc: '敌人被击杀时，把 120 范围内的其他敌人向死亡位置拉近 40', rarity: '普通', maxStacks: 1 },
+    { id: 'weak_aura', name: '虚弱光环', desc: '距核心 180 以内的敌人移动速度 -30%', rarity: '普通', maxStacks: 1 },
+    { id: 'static_field', name: '静电力场', desc: '冲击波经过的敌人有 15% 概率被定身 0.8 秒', rarity: '稀有', maxStacks: 1 },
+];
+const ROGUELIKE = {
+    /** Offer a choice after this many kills in the run. */
+    killsPerChoice: 15,
+    /** Number of items offered each time. */
+    offerCount: 3,
+};
+function itemById(id) {
+    return ITEMS.find((i) => i.id === id) || null;
+}
+/** Items picked in the current run, with stack counts. */
+class RunItems {
+    constructor() {
+        this.stacks = new Map();
+        this.picks = 0;
+    }
+    reset() {
+        this.stacks.clear();
+        this.picks = 0;
+    }
+    count(id) {
+        return this.stacks.get(id) || 0;
+    }
+    has(id) {
+        return this.count(id) > 0;
+    }
+    canTake(def) {
+        return this.count(def.id) < def.maxStacks;
+    }
+    add(id) {
+        this.stacks.set(id, this.count(id) + 1);
+        this.picks++;
+    }
+    list() {
+        const out = [];
+        for (const def of ITEMS) {
+            const c = this.count(def.id);
+            if (c > 0) {
+                out.push({ def, count: c });
+            }
+        }
+        return out;
+    }
+    /** Picks up to `count` distinct items that can still be taken. */
+    offer(random, count = ROGUELIKE.offerCount) {
+        const pool = ITEMS.filter((d) => this.canTake(d));
+        const out = [];
+        while (out.length < count && pool.length > 0) {
+            const i = Math.min(pool.length - 1, Math.floor(random() * pool.length));
+            out.push(pool[i]);
+            pool.splice(i, 1);
+        }
+        return out;
+    }
+}
+
+exports.ITEMS = ITEMS;
+exports.ROGUELIKE = ROGUELIKE;
+exports.itemById = itemById;
+exports.RunItems = RunItems;
 };
 __factories["assets/scripts/systems/ToneSynth.js"] = function (module, exports) {
 class ToneSynth {
@@ -2239,6 +2971,10 @@ class ToneSynth {
 exports.ToneSynth = ToneSynth;
 };
 __factories["assets/scripts/ui/Screens.js"] = function (module, exports) {
+/** Roguelike choice card layout: 3 vertical cards. */
+function choiceCardRect(index) {
+    return { x: 0, y: 210 - index * 200, w: 600, h: 176 };
+}
 const SKIN_CARD_IDS = ['skin0', 'skin1', 'skin2', 'skin3', 'skin4', 'skin5', 'skin6', 'skin7'];
 /** Skin card layout: 2 columns x 4 rows. */
 function skinCardRect(index) {
@@ -2284,6 +3020,11 @@ class Screens {
                 cards.push({ id: 'skinBack', label: '返回', x: 0, y: -520, w: 260, h: 80 });
                 return cards;
             }
+            case 'CHOICE':
+                return [0, 1, 2].map((i) => {
+                    const r = choiceCardRect(i);
+                    return { id: ('pick' + i), label: '', x: r.x, y: r.y, w: r.w, h: r.h, pickIndex: i };
+                });
             case 'RESULT':
                 return [
                     { id: 'again', label: '再来一局', x: 0, y: -250, w: 320, h: 92 },
@@ -2302,6 +3043,7 @@ class Screens {
     }
 }
 
+exports.choiceCardRect = choiceCardRect;
 exports.SKIN_CARD_IDS = SKIN_CARD_IDS;
 exports.skinCardRect = skinCardRect;
 exports.Screens = Screens;
@@ -2431,9 +3173,11 @@ class SaveSystem {
         return SkinSystem.isSkinId(this.data.selectedSkin) ? this.data.selectedSkin : DEFAULT_SKIN;
     }
     /** Records the end of a round: coins, best score, games played. Saves once. */
-    recordRound(score, survivalSeconds) {
+    recordRound(score, survivalSeconds, coinMultiplier = 1) {
         const reward = CoinSystem.reward(score, survivalSeconds);
-        this.data.totalCoins = CoinSystem.add(this.data.totalCoins, reward.total);
+        const mult = Number.isFinite(coinMultiplier) && coinMultiplier > 0 ? coinMultiplier : 1;
+        const earned = Math.min(GameConfig.coins.maxRewardPerRound * 4, Math.round(reward.total * mult));
+        this.data.totalCoins = CoinSystem.add(this.data.totalCoins, earned);
         const s = Number.isFinite(score) && score > 0 ? Math.floor(score) : 0;
         const isNewBest = s > this.data.bestScore;
         if (isNewBest) {
@@ -2441,7 +3185,7 @@ class SaveSystem {
         }
         this.data.totalGames = Math.min(Number.MAX_SAFE_INTEGER, this.data.totalGames + 1);
         this.save();
-        return { coinsEarned: reward.total, isNewBest };
+        return { coinsEarned: earned, isNewBest };
     }
     /** Buys a locked skin if the balance is enough. Never makes the balance negative. */
     buy(id) {
@@ -2519,14 +3263,14 @@ exports.CoinSystem = CoinSystem;
 };
 __factories["assets/scripts/systems/SkinSystem.js"] = function (module, exports) {
 const SKINS = [
-    { id: 'default', name: '默认蓝色', price: 0, color: '#54E6FF', accent: '#EAF2FF', style: 'plain' },
-    { id: 'lava', name: '熔岩红', price: 60, color: '#FF5A36', accent: '#FFC857', style: 'lava' },
-    { id: 'venom', name: '毒液绿', price: 80, color: '#7CFF4F', accent: '#D6FF6B', style: 'venom' },
-    { id: 'plasma', name: '紫色等离子', price: 120, color: '#B58AFF', accent: '#F0D6FF', style: 'plasma' },
-    { id: 'gold', name: '黄金', price: 160, color: '#FFC857', accent: '#FFF1B8', style: 'gold' },
-    { id: 'frost', name: '冰霜', price: 200, color: '#BDEEFF', accent: '#FFFFFF', style: 'frost' },
-    { id: 'blackhole', name: '黑洞', price: 260, color: '#8A6BFF', accent: '#2A1B4D', style: 'blackhole' },
-    { id: 'rainbow', name: '彩虹', price: 320, color: '#FF6BD6', accent: '#54E6FF', style: 'rainbow' },
+    { id: 'default', name: '默认蓝色', price: 0, color: '#54E6FF', accent: '#EAF2FF', style: 'plain', mechanic: '标准冲击波：圆环向外扩散，命中造成伤害。', mechanicShort: '标准冲击波' },
+    { id: 'lava', name: '熔岩红', price: 60, color: '#FF5A36', accent: '#FFC857', style: 'lava', mechanic: '点燃：冲击波命中但未消灭的敌人会被点燃，0.7 秒后再受 1 点伤害。', mechanicShort: '点燃：命中后再追加 1 伤害' },
+    { id: 'venom', name: '毒液绿', price: 80, color: '#7CFF4F', accent: '#D6FF6B', style: 'venom', mechanic: '毒池：冲击波消灭的敌人留下毒池 2.5 秒，池中敌人每 0.6 秒受 1 点伤害。', mechanicShort: '毒池：击杀处留下持续伤害' },
+    { id: 'plasma', name: '紫色等离子', price: 120, color: '#B58AFF', accent: '#F0D6FF', style: 'plasma', mechanic: '电弧：冲击波命中敌人时，向 180 内最近的另一个敌人放出电弧，造成 1 点伤害。', mechanicShort: '电弧：命中时跳向附近敌人' },
+    { id: 'gold', name: '黄金', price: 160, color: '#FFC857', accent: '#FFF1B8', style: 'gold', mechanic: '回波：冲击波到达最大半径后向内收回，回程再次命中敌人。', mechanicShort: '回波：扩散后收回再命中一次' },
+    { id: 'frost', name: '冰霜', price: 200, color: '#BDEEFF', accent: '#FFFFFF', style: 'frost', mechanic: '冰冻：冲击波命中但存活的敌人减速 55%，持续 2.5 秒。', mechanicShort: '冰冻：命中的存活敌人减速' },
+    { id: 'blackhole', name: '黑洞', price: 260, color: '#8A6BFF', accent: '#2A1B4D', style: 'blackhole', mechanic: '引力：冲击波扩散时，把波及范围内的敌人向核心拉近。', mechanicShort: '引力：扩散时把敌人拉向核心' },
+    { id: 'rainbow', name: '彩虹', price: 320, color: '#FF6BD6', accent: '#54E6FF', style: 'rainbow', mechanic: '击退：冲击波命中但存活的敌人被向外推开 70。', mechanicShort: '击退：命中的存活敌人被推开' },
 ];
 const DEFAULT_SKIN = 'default';
 const SkinSystem = {

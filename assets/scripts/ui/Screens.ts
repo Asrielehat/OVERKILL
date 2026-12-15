@@ -22,7 +22,10 @@ export type ButtonId =
     | 'skin4'
     | 'skin5'
     | 'skin6'
-    | 'skin7';
+    | 'skin7'
+    | 'pick0'
+    | 'pick1'
+    | 'pick2';
 
 export interface ButtonRect {
     id: ButtonId;
@@ -35,6 +38,13 @@ export interface ButtonRect {
     icon?: boolean;
     /** Skin index for skin cards. */
     skinIndex?: number;
+    /** Choice index for roguelike item cards. */
+    pickIndex?: number;
+}
+
+/** Roguelike choice card layout: 3 vertical cards. */
+export function choiceCardRect(index: number): { x: number; y: number; w: number; h: number } {
+    return { x: 0, y: 210 - index * 200, w: 600, h: 176 };
 }
 
 export const SKIN_CARD_IDS: ButtonId[] = ['skin0', 'skin1', 'skin2', 'skin3', 'skin4', 'skin5', 'skin6', 'skin7'];
@@ -83,6 +93,11 @@ export class Screens {
                 cards.push({ id: 'skinBack', label: '返回', x: 0, y: -520, w: 260, h: 80 });
                 return cards;
             }
+            case 'CHOICE':
+                return [0, 1, 2].map((i) => {
+                    const r = choiceCardRect(i);
+                    return { id: ('pick' + i) as ButtonId, label: '', x: r.x, y: r.y, w: r.w, h: r.h, pickIndex: i };
+                });
             case 'RESULT':
                 return [
                     { id: 'again', label: '再来一局', x: 0, y: -250, w: 320, h: 92 },

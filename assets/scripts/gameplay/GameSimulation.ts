@@ -10,8 +10,10 @@ import { PlayerCore } from './PlayerCore';
 import { Shockwave } from './Shockwave';
 import { DifficultySystem, DifficultySnapshot } from '../systems/DifficultySystem';
 import { ScoreSystem } from '../systems/ScoreSystem';
+import { ItemDef, ItemId, ROGUELIKE, RunItems } from './Items';
+import { SkinId } from '../systems/SkinSystem';
 
-export type DamageSource = 'shockwave' | 'explosion';
+export type DamageSource = 'shockwave' | 'explosion' | 'effect';
 
 export interface GameEvents extends Record<string, unknown> {
     roundStart: { round: number };
@@ -29,6 +31,8 @@ export interface GameEvents extends Record<string, unknown> {
     pause: Record<string, never>;
     resume: Record<string, never>;
     gameOver: { round: number; survivalTime: number; score: number; maxCombo: number };
+    choiceOffer: { items: ItemDef[] };
+    itemPicked: { item: ItemDef; count: number };
     stateChange: { state: GameState };
 }
 
@@ -56,6 +60,8 @@ export interface RoundResult {
     survivalTime: number;
     maxCombo: number;
     survivalBonus: number;
+    /** Coin reward multiplier from items (赏金核心). */
+    coinMultiplier: number;
 }
 
 /**
@@ -77,6 +83,24 @@ export class GameSimulation {
     /** Visual-only release burst. Null when nothing is showing. */
     releaseFx: { age: number; life: number; charge: number; radius: number } | null = null;
     private chargeSpawnAcc = 0;
+
+    // Roguelike items (current run only).
+    readonly items = new RunItems();
+    /** Items currently offered while state is CHOICE. */
+    choiceOffers: ItemDef[] = [];
+    private killsTowardChoice = 0;
+    private pendingChoices = 0;
+    killsThisRun = 0;
+    shotsFired = 0;
+    shields = 0;
+    private restartUsed = false;
+    private orbitalTimer = 0;
+    private pendingEchoes: { time: number; radius: number; charge: number; damage: number }[] = [];
+    /** Poison pools left by the venom skin. */
+    readonly arcs: { x1: number; y1: number; x2: number; y2: number; age: number; life: number }[] = [];
+    readonly poisonPools: { x: number; y: number; radius: number; age: number; life: number; tick: number }[] = [];
+    /** Skin used for this run. Set by the view before starting a round. */
+    skin: SkinId = 'default';
 
     state: GameState = 'HOME';
     round = 0;
@@ -126,23 +150,63 @@ export class GameSimulation {
         return DifficultySystem.at(this.survivalTime);
     }
 
+    /** Seconds of holding to reach full charge, after items. */
+    get chargeFullTime(): number {
+        return GameConfig.charge.fullTime * Math.pow(0.8, this.items.count('fast_condense'));
+    }
+
     /** 0..1 charge progress. */
     get chargeRatio(): number {
         if (!this.charging) {
             return 0;
         }
-        return Math.max(0, Math.min(1, this.chargeTime / GameConfig.charge.fullTime));
+        let ratio = this.chargeTime / this.chargeFullTime + 0.25 * this.items.count('pre_charge');
+        if (this.items.has('early_full') && ratio >= 0.8) {
+            ratio = 1;
+        }
+        return Math.max(0, Math.min(1, ratio));
+    }
+
+    get minShockwaveRadius(): number {
+        let r = GameConfig.charge.minRadius + 40 * this.items.count('base_expand');
+        r *= Math.pow(1.12, this.items.count('global_expand'));
+        return r * this.growthMultiplier;
+    }
+
+    get maxShockwaveRadius(): number {
+        let r = GameConfig.shockwave.maxRadius * Math.pow(1.18, this.items.count('wide_shock'));
+        r *= Math.pow(1.12, this.items.count('global_expand'));
+        return r * this.growthMultiplier;
+    }
+
+    private get growthMultiplier(): number {
+        return this.items.has('growth_shock') ? 1 + 0.03 * this.items.picks : 1;
     }
 
     /** Radius the shockwave would reach if released now. */
     get chargeRadius(): number {
-        const { minRadius } = GameConfig.charge;
-        return minRadius + (GameConfig.shockwave.maxRadius - minRadius) * this.chargeRatio;
+        const min = this.minShockwaveRadius;
+        const max = Math.max(min, this.maxShockwaveRadius);
+        let radius = min + (max - min) * this.chargeRatio;
+        if (this.charging && this.chargeRatio >= 1) {
+            if (this.items.has('overload_range')) {
+                radius += 80;
+            }
+            if (this.items.has('long_hold')) {
+                const extraTime = Math.max(0, this.chargeTime - this.chargeFullTime);
+                radius += Math.min(60, Math.floor(extraTime / 0.5) * 20);
+            }
+        }
+        return radius;
+    }
+
+    get cooldownDuration(): number {
+        return GameConfig.shockwave.cooldown * Math.pow(0.85, this.items.count('quick_recharge'));
     }
 
     /** 0 when ready, 1 right after firing. */
     get cooldownRatio(): number {
-        return Math.max(0, Math.min(1, this.cooldownLeft / GameConfig.shockwave.cooldown));
+        return Math.max(0, Math.min(1, this.cooldownLeft / this.cooldownDuration));
     }
 
     setBounds(halfWidth: number, halfHeight: number): void {
@@ -189,6 +253,17 @@ export class GameSimulation {
         this.lastFrameChainEvents = 0;
         this.maxFrameChainEvents = 0;
         this.lastResult = null;
+        this.items.reset();
+        this.choiceOffers = [];
+        this.killsTowardChoice = 0;
+        this.pendingChoices = 0;
+        this.killsThisRun = 0;
+        this.shotsFired = 0;
+        this.shields = 0;
+        this.restartUsed = false;
+        this.orbitalTimer = 0;
+        this.pendingEchoes = [];
+        this.poisonPools.length = 0;
         this.setState('RUNNING');
         this.events.emit('roundStart', { round: this.round });
     }
@@ -271,11 +346,24 @@ export class GameSimulation {
         }
         const charge = this.chargeRatio;
         const radius = this.chargeRadius;
+        const full = charge >= 1;
         this.charging = false;
         this.chargeTime = 0;
-        this.shockwaves.push(new Shockwave(radius, charge, GameConfig.shockwave.baseDamage));
+        this.shotsFired++;
+        this.fireShockwave(radius, charge, false);
         this.startReleaseFx(charge, radius);
-        this.cooldownLeft = GameConfig.shockwave.cooldown;
+        let cooldown = this.cooldownDuration;
+        if (full && this.items.has('full_refund')) {
+            cooldown *= 0.5;
+        }
+        if (charge < 0.3 && this.items.has('light_rapid')) {
+            cooldown *= 0.6;
+        }
+        if (this.items.has('triple_rhythm') && this.shotsFired % 3 === 0) {
+            cooldown = 0;
+        }
+        this.cooldownLeft = cooldown;
+        this.onReleaseEffects(charge, radius);
         this.events.emit('shockwave', { radius, charge });
         return 'shockwave';
     }
@@ -326,13 +414,25 @@ export class GameSimulation {
         this.core.update(dt);
         this.combo.update(dt);
 
-        this.enemyManager.updateSpawning(dt, this.halfWidth, this.halfHeight, diff.interval, diff.maxAlive, diff.weights);
+        const spawnInterval = diff.interval * Math.pow(1.15, this.items.count('sparse_assault'));
+        this.enemyManager.speedFactor = (enemy, dist) => {
+            let f = Math.pow(0.88, this.items.count('time_stick'));
+            if (this.items.has('weak_aura') && dist <= 180) {
+                f *= 0.7;
+            }
+            return f;
+        };
+        this.enemyManager.updateSpawning(dt, this.halfWidth, this.halfHeight, spawnInterval, diff.maxAlive, diff.weights);
         this.enemyManager.move(dt, this.core.x, this.core.y, diff.speedMultiplier);
+        this.updateRunEffects(dt);
         this.checkCoreContacts();
 
         this.updateShockwaves(dt);
         this.resolveChain();
+        this.applyEchoDamage();
+        this.resolveChain();
         this.enemyManager.collectDead();
+        this.maybeOfferChoice();
 
         if (this.core.dead) {
             this.finishRound();
@@ -354,6 +454,7 @@ export class GameSimulation {
             survivalTime: this.survivalTime,
             maxCombo: this.combo.maxCount,
             survivalBonus: bonus,
+            coinMultiplier: Math.pow(1.3, this.items.count('bounty_core')),
         };
         this.setState('RESULT');
         this.events.emit('gameOver', {
@@ -369,17 +470,68 @@ export class GameSimulation {
         return this.enemyManager.spawn(type, x, y);
     }
 
+    private fireShockwave(radius: number, charge: number, echo: boolean): Shockwave {
+        const wave = new Shockwave(radius, charge, GameConfig.shockwave.baseDamage);
+        wave.echo = echo;
+        wave.lingerTime = this.items.has('lingering_field') ? 0.6 : 0;
+        wave.returns = this.skin === 'gold';
+        this.shockwaves.push(wave);
+        return wave;
+    }
+
+    private onReleaseEffects(charge: number, radius: number): void {
+        if (this.items.has('nova')) {
+            this.damageArea(this.core.x, this.core.y, 100, 1);
+        }
+        if (charge < 0.35 && this.items.has('light_burst')) {
+            this.chain.push({ kind: 'explosion', x: this.core.x, y: this.core.y, radius: 130, damage: 1 });
+        }
+        if (this.items.has('double_wave')) {
+            this.pendingEchoes.push({ time: 0.28, radius: radius * 0.7, charge, damage: 1 });
+        }
+    }
+
+    private damageArea(x: number, y: number, radius: number, damage: number): void {
+        for (const e of this.enemyManager.enemies.slice()) {
+            if (e.alive && CollisionManager.inExplosion(e, x, y, radius)) {
+                this.damageEnemy(e, damage, 'effect');
+            }
+        }
+    }
+
     private updateShockwaves(dt: number): void {
+        for (const echo of this.pendingEchoes) {
+            echo.time -= dt;
+        }
+        const ready = this.pendingEchoes.filter((e) => e.time <= 0);
+        this.pendingEchoes = this.pendingEchoes.filter((e) => e.time > 0);
+        for (const e of ready) {
+            this.fireShockwave(e.radius, e.charge, true);
+        }
+
         for (const wave of this.shockwaves) {
             if (!wave.active) {
                 continue;
             }
             wave.update(dt);
-            if (!wave.expanding && wave.radius < wave.maxRadius) {
-                wave.radius = wave.maxRadius;
-            }
+            const outwardDone = wave.consumeOutwardEnd();
             for (const enemy of this.enemyManager.enemies) {
-                if (!enemy.alive || wave.hasHit(enemy.id)) {
+                if (!enemy.alive) {
+                    continue;
+                }
+                const dist = CollisionManager.distance(enemy.x, enemy.y, this.core.x, this.core.y);
+                if (wave.returning) {
+                    // Gold skin: the ring shrinks back and hits again when it passes an enemy.
+                    if (wave.hasReturnHit(enemy.id)) {
+                        continue;
+                    }
+                    if (dist - enemy.radius <= wave.radius && dist + enemy.radius >= wave.radius - 40) {
+                        wave.markReturnHit(enemy.id);
+                        this.onShockwaveHit(enemy, wave, dist);
+                    }
+                    continue;
+                }
+                if (wave.hasHit(enemy.id)) {
                     continue;
                 }
                 if (!CollisionManager.shockwaveCanReach(enemy, this.core.x, this.core.y, wave.maxRadius)) {
@@ -387,7 +539,38 @@ export class GameSimulation {
                 }
                 if (CollisionManager.shockwaveReached(enemy, this.core.x, this.core.y, wave.radius)) {
                     wave.markHit(enemy.id);
-                    this.damageEnemy(enemy, wave.damage, 'shockwave');
+                    this.onShockwaveHit(enemy, wave, dist);
+                }
+            }
+            if (this.skin === 'blackhole' && wave.expanding) {
+                // Black hole skin: the expanding ring drags enemies inward.
+                for (const enemy of this.enemyManager.enemies) {
+                    if (!enemy.alive) {
+                        continue;
+                    }
+                    const dx = enemy.x - this.core.x;
+                    const dy = enemy.y - this.core.y;
+                    const dist = Math.hypot(dx, dy);
+                    if (dist > this.core.radius + 4 && dist <= wave.radius + 60) {
+                        const pull = Math.min(dist - this.core.radius - 2, 90 * dt);
+                        enemy.x -= (dx / dist) * pull;
+                        enemy.y -= (dy / dist) * pull;
+                    }
+                }
+            }
+            if (outwardDone && this.items.has('gravity_residue')) {
+                for (const enemy of this.enemyManager.enemies) {
+                    if (!enemy.alive) {
+                        continue;
+                    }
+                    const dx = enemy.x - this.core.x;
+                    const dy = enemy.y - this.core.y;
+                    const dist = Math.hypot(dx, dy) || 1;
+                    if (dist - enemy.radius <= wave.maxRadius) {
+                        const pull = Math.min(50, Math.max(0, dist - this.core.radius - enemy.radius));
+                        enemy.x -= (dx / dist) * pull;
+                        enemy.y -= (dy / dist) * pull;
+                    }
                 }
             }
         }
@@ -398,6 +581,107 @@ export class GameSimulation {
         }
     }
 
+    private onShockwaveHit(enemy: Enemy, wave: Shockwave, dist: number): void {
+        const it = this.items;
+        let damage = wave.damage + it.count('sharp');
+        if (wave.charge >= 1) {
+            damage += 2 * it.count('charged_heavy');
+        }
+        if (enemy.type === 'ARMORED') {
+            damage += it.count('armor_break');
+        }
+        if (enemy.type === 'RUSHER') {
+            damage += it.count('rusher_hunter');
+        }
+        if (dist <= 150) {
+            damage += it.count('close_blast');
+        }
+        if (dist >= 300) {
+            damage += it.count('far_blast');
+        }
+        if (this.core.hp === 1) {
+            damage += 2 * it.count('last_stand');
+        }
+        if (this.combo.count >= 10) {
+            damage += it.count('combo_power');
+        }
+        if (it.has('opening_edge') && this.shotsFired <= 3 && !wave.echo) {
+            damage += 1;
+        }
+        const critChance = Math.min(0.6, 0.2 * it.count('crit'));
+        if (critChance > 0 && this.random() < critChance) {
+            damage *= 2;
+        }
+        if (enemy.marked) {
+            damage += 1;
+            enemy.marked = false;
+        }
+        if (it.has('executioner') && enemy.hp <= 1) {
+            damage = Math.max(damage, enemy.hp);
+        }
+        const hpBefore = enemy.hp;
+        this.damageEnemy(enemy, damage, 'shockwave');
+
+        if (this.skin === 'plasma') {
+            this.arcToNearest(enemy);
+        }
+        if (!enemy.alive) {
+            return;
+        }
+        // Survived the hit.
+        if (it.has('frost_round')) {
+            enemy.slowTime = 1.5;
+            enemy.slowFactor = 0.6;
+        }
+        if (this.skin === 'frost') {
+            enemy.slowTime = Math.max(enemy.slowTime, 2.5);
+            enemy.slowFactor = Math.min(enemy.slowFactor, 0.45);
+        }
+        if (it.has('shock_knockback')) {
+            this.pushEnemy(enemy, 60 * it.count('shock_knockback'));
+        }
+        if (this.skin === 'rainbow') {
+            this.pushEnemy(enemy, 70);
+        }
+        if (it.has('death_mark')) {
+            enemy.marked = true;
+        }
+        if (it.has('static_field') && this.random() < 0.15) {
+            enemy.stunTime = 0.8;
+        }
+        if (this.skin === 'lava' && hpBefore > 0) {
+            enemy.burnTime = 0.7;
+        }
+    }
+
+    private pushEnemy(enemy: Enemy, amount: number): void {
+        const dx = enemy.x - this.core.x;
+        const dy = enemy.y - this.core.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        enemy.x += (dx / dist) * amount;
+        enemy.y += (dy / dist) * amount;
+    }
+
+    /** Plasma skin: an arc jumps from the hit enemy to the nearest other enemy. */
+    private arcToNearest(from: Enemy): void {
+        let best: Enemy | null = null;
+        let bestDist = 180;
+        for (const e of this.enemyManager.enemies) {
+            if (!e.alive || e === from) {
+                continue;
+            }
+            const d = Math.hypot(e.x - from.x, e.y - from.y);
+            if (d < bestDist) {
+                bestDist = d;
+                best = e;
+            }
+        }
+        if (best) {
+            this.arcs.push({ x1: from.x, y1: from.y, x2: best.x, y2: best.y, age: 0, life: 0.18 });
+            this.damageEnemy(best, 1, 'effect');
+        }
+    }
+
     private checkCoreContacts(): void {
         for (const enemy of this.enemyManager.enemies) {
             if (!enemy.alive) {
@@ -405,7 +689,22 @@ export class GameSimulation {
             }
             if (CollisionManager.touchesCore(enemy, this.core.x, this.core.y, this.core.radius)) {
                 enemy.alive = false;
+                if (this.items.has('contact_counter')) {
+                    this.chain.push({ kind: 'explosion', x: this.core.x, y: this.core.y, radius: 140, damage: 1 });
+                }
+                if (this.shields > 0) {
+                    this.shields--;
+                    this.events.emit('coreHit', { hp: this.core.hp, enemyType: enemy.type });
+                    continue;
+                }
                 this.core.takeDamage(GameConfig.enemies[enemy.type].contactDamage);
+                if (this.core.dead && this.items.has('emergency_restart') && !this.restartUsed) {
+                    this.restartUsed = true;
+                    this.core.hp = 1;
+                }
+                if (this.items.has('hurt_recharge')) {
+                    this.cooldownLeft = 0;
+                }
                 this.addShake(GameConfig.feedback.shakeCoreHit);
                 this.events.emit('coreHit', { hp: this.core.hp, enemyType: enemy.type });
                 if (this.core.dead) {
@@ -442,9 +741,19 @@ export class GameSimulation {
                 y: enemy.y,
                 dirX: dx / len,
                 dirY: dy / len,
+                source,
             });
             const label = this.combo.addKill();
-            const points = this.scoring.addKill(enemy.type, source === 'explosion', this.combo.multiplier);
+            if (this.items.has('combo_extend')) {
+                this.combo.timeLeft += 0.8 * this.items.count('combo_extend');
+            }
+            let points = this.scoring.addKill(enemy.type, source === 'explosion', this.combo.multiplier);
+            const extraScore = Math.round(points * 0.25 * this.items.count('score_boost')) + (source === 'explosion' ? 8 * this.items.count('chain_bounty') : 0);
+            if (extraScore > 0) {
+                this.scoring.score += extraScore;
+                points += extraScore;
+            }
+            this.onKillEffects(enemy, source);
             this.spawnParticles(enemy.x, enemy.y, GameConfig.feedback.particlesPerDeath, colorFor(enemy.type));
             this.addShake(GameConfig.feedback.shakeKill);
             this.events.emit('enemyKilled', { type: enemy.type, x: enemy.x, y: enemy.y, source, combo: this.combo.count, points });
@@ -467,12 +776,16 @@ export class GameSimulation {
             processed++;
             if (event.kind === 'death') {
                 if (event.type === 'BOMBER') {
+                    let radius = GameConfig.explosion.chainRadius + 40 * this.items.count('blast_radius');
+                    if (this.items.has('bomber_expert') && event.source === 'shockwave') {
+                        radius *= 2;
+                    }
                     this.chain.push({
                         kind: 'explosion',
                         x: event.x,
                         y: event.y,
-                        radius: GameConfig.explosion.chainRadius,
-                        damage: GameConfig.explosion.damage,
+                        radius,
+                        damage: GameConfig.explosion.damage + this.items.count('blast_core'),
                     });
                 } else if (event.type === 'ARMORED') {
                     this.chain.push({ kind: 'split', x: event.x, y: event.y, dirX: event.dirX, dirY: event.dirY });
@@ -496,6 +809,7 @@ export class GameSimulation {
                 }
             } else if (event.kind === 'split') {
                 const children: Enemy[] = [];
+                const fragile = this.items.has('split_fragile');
                 const perpX = -event.dirY;
                 const perpY = event.dirX;
                 const count: number = GameConfig.split.count;
@@ -508,6 +822,9 @@ export class GameSimulation {
                         wave.markHit(child.id);
                     }
                     children.push(child);
+                    if (fragile) {
+                        this.pendingEchoDamage.push(child);
+                    }
                 }
                 this.events.emit('split', { x: event.x, y: event.y, children });
             }
@@ -636,6 +953,179 @@ export class GameSimulation {
             p.color = i % 3 === 0 ? '#FFFFFF' : GameConfig.colors.energy;
             p.kind = 'spark';
             p.active = true;
+        }
+    }
+
+    private onKillEffects(enemy: Enemy, source: DamageSource): void {
+        const it = this.items;
+        this.killsThisRun++;
+        this.killsTowardChoice++;
+        if (this.killsTowardChoice >= ROGUELIKE.killsPerChoice) {
+            this.killsTowardChoice -= ROGUELIKE.killsPerChoice;
+            this.pendingChoices++;
+        }
+        if (it.has('kill_refund')) {
+            this.cooldownLeft = Math.max(0, this.cooldownLeft - 0.06 * it.count('kill_refund'));
+        }
+        if (it.has('periodic_repair') && this.killsThisRun % 25 === 0 && this.core.hp < this.core.maxHp) {
+            this.core.hp++;
+        }
+        if (it.has('death_echo')) {
+            let best: Enemy | null = null;
+            let bestDist = Infinity;
+            for (const e of this.enemyManager.enemies) {
+                if (!e.alive || e === enemy) {
+                    continue;
+                }
+                const d = Math.hypot(e.x - enemy.x, e.y - enemy.y);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = e;
+                }
+            }
+            if (best) {
+                this.pendingEchoDamage.push(best);
+            }
+        }
+        if (it.has('magnet_pull')) {
+            for (const e of this.enemyManager.enemies) {
+                if (!e.alive || e === enemy) {
+                    continue;
+                }
+                const dx = enemy.x - e.x;
+                const dy = enemy.y - e.y;
+                const d = Math.hypot(dx, dy);
+                if (d > 0.001 && d <= 120) {
+                    const pull = Math.min(40, d);
+                    e.x += (dx / d) * pull;
+                    e.y += (dy / d) * pull;
+                }
+            }
+        }
+        const martyrChance = Math.min(0.75, 0.25 * it.count('martyr'));
+        if (martyrChance > 0 && (source !== 'explosion' || it.has('chain_kindling')) && this.random() < martyrChance) {
+            this.chain.push({
+                kind: 'explosion',
+                x: enemy.x,
+                y: enemy.y,
+                radius: 90 + 40 * this.items.count('blast_radius'),
+                damage: 1 + this.items.count('blast_core'),
+            });
+        }
+        if (this.skin === 'venom' && source === 'shockwave') {
+            if (this.poisonPools.length < 24) {
+                this.poisonPools.push({ x: enemy.x, y: enemy.y, radius: 70, age: 0, life: 2.5, tick: 0.6 });
+            }
+        }
+    }
+
+    private pendingEchoDamage: Enemy[] = [];
+
+    private applyEchoDamage(): void {
+        const list = this.pendingEchoDamage;
+        this.pendingEchoDamage = [];
+        for (const e of list) {
+            if (e.alive) {
+                this.damageEnemy(e, 1, 'effect');
+            }
+        }
+    }
+
+    private updateRunEffects(dt: number): void {
+        // Burns (lava skin).
+        for (const e of this.enemyManager.enemies) {
+            if (e.alive && e.burnTime > 0) {
+                e.burnTime -= dt;
+                if (e.burnTime <= 0) {
+                    e.burnTime = 0;
+                    this.damageEnemy(e, 1, 'effect');
+                }
+            }
+        }
+        // Poison pools (venom skin).
+        for (let i = this.poisonPools.length - 1; i >= 0; i--) {
+            const pool = this.poisonPools[i];
+            pool.age += dt;
+            pool.tick -= dt;
+            if (pool.tick <= 0) {
+                pool.tick += 0.6;
+                this.damageArea(pool.x, pool.y, pool.radius, 1);
+            }
+            if (pool.age >= pool.life) {
+                this.poisonPools.splice(i, 1);
+            }
+        }
+        for (let i = this.arcs.length - 1; i >= 0; i--) {
+            this.arcs[i].age += dt;
+            if (this.arcs[i].age >= this.arcs[i].life) {
+                this.arcs.splice(i, 1);
+            }
+        }
+        // Orbital mine.
+        const mines = this.items.count('orbital_mine');
+        if (mines > 0) {
+            this.orbitalTimer += dt;
+            const interval = 6 / mines;
+            if (this.orbitalTimer >= interval) {
+                this.orbitalTimer -= interval;
+                let best: Enemy | null = null;
+                let bestDist = Infinity;
+                for (const e of this.enemyManager.enemies) {
+                    if (!e.alive) {
+                        continue;
+                    }
+                    const d = Math.hypot(e.x - this.core.x, e.y - this.core.y);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        best = e;
+                    }
+                }
+                if (best) {
+                    this.damageEnemy(best, 1, 'effect');
+                }
+            }
+        }
+    }
+
+    private maybeOfferChoice(): void {
+        if (this.pendingChoices <= 0 || this.state !== 'RUNNING' || this.core.dead) {
+            return;
+        }
+        const offers = this.items.offer(this.random);
+        if (offers.length === 0) {
+            this.pendingChoices = 0;
+            return;
+        }
+        this.pendingChoices--;
+        this.choiceOffers = offers;
+        this.cancelCharge();
+        this.setState('CHOICE');
+        this.events.emit('choiceOffer', { items: offers });
+    }
+
+    /** Player picks one of the offered items. */
+    chooseItem(index: number): boolean {
+        if (this.state !== 'CHOICE') {
+            return false;
+        }
+        const def = this.choiceOffers[index];
+        if (!def) {
+            return false;
+        }
+        this.items.add(def.id);
+        this.applyInstantItem(def.id);
+        this.choiceOffers = [];
+        this.events.emit('itemPicked', { item: def, count: this.items.count(def.id) });
+        this.setState('RUNNING');
+        return true;
+    }
+
+    private applyInstantItem(id: ItemId): void {
+        if (id === 'energy_shield') {
+            this.shields++;
+        } else if (id === 'core_repair') {
+            this.core.maxHpBonus = (this.core.maxHpBonus || 0) + 1;
+            this.core.hp = Math.min(this.core.maxHp, this.core.hp + 1);
         }
     }
 

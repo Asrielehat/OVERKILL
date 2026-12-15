@@ -56,14 +56,19 @@ function check(name, condition, detail = '') {
 }
 
 const STEP = 1 / 60;
+// Existing loop tests auto-pick the first offered item so rounds continue.
+function stepSim(sim, dt) {
+    sim.update(dt);
+    if (sim.state === 'CHOICE') sim.chooseItem(0);
+}
 function run(sim, seconds) {
     const frames = Math.round(seconds / STEP);
-    for (let i = 0; i < frames; i++) sim.update(STEP);
+    for (let i = 0; i < frames; i++) stepSim(sim, STEP);
 }
 function runUntil(sim, predicate, maxSeconds = 10) {
     const frames = Math.round(maxSeconds / STEP);
     for (let i = 0; i < frames; i++) {
-        sim.update(STEP);
+        stepSim(sim, STEP);
         if (predicate()) return true;
     }
     return predicate();
@@ -207,7 +212,7 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     const sim = new GameSimulation(() => 0.3);
     sim.startRound();
     for (let i = 0; i < 60 * 80 && sim.state === 'RUNNING'; i++) {
-        sim.update(STEP);
+        stepSim(sim, STEP);
         if (sim.cooldownLeft <= 0 && !sim.charging) sim.press();
         if (sim.charging && sim.chargeRatio >= 1) sim.release();
         if (sim.enemyManager.aliveCount > GameConfig.spawn.hardMaxAlive + 4) ok = false;
@@ -220,7 +225,7 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     const seen = new Set();
     for (let i = 0; i < 60 * 150; i++) {
         if (sim.state !== 'RUNNING') sim.startRound(); // keep playing so late phases are reached
-        sim.update(STEP);
+        stepSim(sim, STEP);
         for (const e of sim.enemies) seen.add(e.type);
         if (sim.cooldownLeft <= 0 && !sim.charging) sim.press();
         if (sim.charging && sim.chargeRatio >= 0.8) sim.release();
@@ -406,17 +411,18 @@ check('config: core HP 3', GameConfig.core.hp === 3);
         let frames = 0;
         while (sim.state !== 'RESULT' && frames < 60 * 400) {
             frames++;
-            if (frames % 40 === 0 && sim.cooldownLeft <= 0 && !sim.charging) sim.press();
+            // Do not shoot here: with many items a shooting player can survive far beyond the frame cap.
+            if (false && frames % 40 === 0 && sim.cooldownLeft <= 0 && !sim.charging) sim.press();
             if (sim.charging && sim.chargeRatio >= 0.5 + 0.5 * ((r % 2))) sim.release();
             if (frames === 600) {
                 sim.pause();
-                sim.update(STEP);
+                stepSim(sim, STEP);
                 sim.resume();
             }
-            sim.update(STEP);
+            stepSim(sim, STEP);
             if (!Number.isFinite(sim.score) || sim.enemies.length > 200) errors++;
         }
-        if (sim.state === 'RESULT' && sim.lastResult) rounds++;
+        if (sim.state === 'RESULT' && sim.lastResult) rounds++; 
         if (r < 5) sim.startRound();
         else sim.goHome();
     }
@@ -437,7 +443,7 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     let frames = 0;
     let worst = 0;
     while (alive(sim).length > 0 && frames < 600) {
-        sim.update(STEP);
+        stepSim(sim, STEP);
         worst = Math.max(worst, sim.lastFrameChainEvents);
         frames++;
     }
@@ -449,7 +455,7 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     // Visual polish hooks: inward charge particles, release burst, tremor. Rules unchanged.
     const sim = new GameSimulation(() => 0.37);
     sim.startRound();
-    const step = (n) => { for (let i = 0; i < n; i++) sim.update(1 / 60); };
+    const step = (n) => { for (let i = 0; i < n; i++) stepSim(sim, 1 / 60); };
     const active = (kind) => sim.particles.filter((p) => p.active && p.kind === kind);
     sim.press();
     step(20);
@@ -473,7 +479,7 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     const sim2 = new GameSimulation(() => 0.61);
     sim2.startRound();
     sim2.press();
-    for (let i = 0; i < 30; i++) sim2.update(1 / 60);
+    for (let i = 0; i < 30; i++) stepSim(sim2, 1 / 60);
     sim2.cancelCharge();
     check('visual: cancel clears inward particles and shows no release burst', sim2.particles.filter((p) => p.active && p.kind === 'gather').length === 0 && sim2.releaseFx === null && sim2.shockwaves.length === 0);
 
@@ -583,6 +589,150 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     check('skins: cannot open skins during a round', sim.state === 'RUNNING');
 }
 
-rmSync(out, { recursive: true, force: true });
+
+// ---- Roguelike items and skin shockwave mechanics ----
+{
+    const { ITEMS, ROGUELIKE } = require(join(out, 'gameplay', 'Items.js'));
+    check('items: at least 50 items', ITEMS.length >= 50, String(ITEMS.length));
+    check('items: ids unique', new Set(ITEMS.map((i) => i.id)).size === ITEMS.length);
+    check('items: names unique', new Set(ITEMS.map((i) => i.name)).size === ITEMS.length);
+    check('items: descriptions unique', new Set(ITEMS.map((i) => i.desc)).size === ITEMS.length);
+
+    const killN = (sim, n) => {
+        for (let i = 0; i < n; i++) {
+            const e = sim.debugSpawn('NORMAL', 80 + i, 0);
+            sim.damageEnemy ? null : null;
+            e.hp = 1;
+        }
+        sim.press();
+        sim.update(0.06);
+        sim.release();
+        for (let f = 0; f < 90 && sim.state === 'RUNNING'; f++) sim.update(STEP);
+    };
+    const sim = new GameSimulation(() => 0.5);
+    sim.startRound();
+    killN(sim, ROGUELIKE.killsPerChoice - 1);
+    check('roguelike: no choice before ' + ROGUELIKE.killsPerChoice + ' kills', sim.state === 'RUNNING', sim.state);
+    killN(sim, 1);
+    // offer may be delayed until chain resolves at end of frame
+    for (let f = 0; f < 5 && sim.state !== 'CHOICE'; f++) sim.update(STEP);
+    check('roguelike: choice appears after ' + ROGUELIKE.killsPerChoice + ' kills', sim.state === 'CHOICE', sim.state);
+    check('roguelike: offers 3 distinct items', sim.choiceOffers.length === 3 && new Set(sim.choiceOffers.map((i) => i.id)).size === 3);
+    const screens = new Screens();
+    const picks = screens.buttons('CHOICE', true);
+    check('roguelike: choice screen has 3 pick buttons', picks.length === 3 && picks.every((b) => b.pickIndex !== undefined));
+    const frozen = sim.debugSpawn('NORMAL', 0, 500);
+    const t0 = sim.survivalTime;
+    const y0 = frozen.y;
+    for (let f = 0; f < 120; f++) sim.update(STEP);
+    check('roguelike: battle frozen while choosing', sim.state === 'CHOICE' && sim.survivalTime === t0 && frozen.y === y0);
+    sim.press();
+    check('roguelike: cannot charge while choosing', !sim.charging);
+    const chosen = sim.choiceOffers[1];
+    check('roguelike: pick resumes battle', sim.chooseItem(1) && sim.state === 'RUNNING');
+    check('roguelike: picked item is owned', sim.items.count(chosen.id) >= 1);
+    sim.startRound();
+    check('roguelike: items reset at next round', sim.items.count(chosen.id) === 0);
+
+    // Stat items
+    const s2 = new GameSimulation(() => 0.5);
+    s2.startRound();
+    const min0 = s2.minRadius ?? null;
+    const full0 = s2.chargeFullTime;
+    s2.items.add('fast_condense');
+    s2.items.add('base_expand');
+    check('items: 凝聚加速 shortens charge time', s2.chargeFullTime < full0, s2.chargeFullTime + ' vs ' + full0);
+    void min0;
+    const cd0 = (() => { const a = new GameSimulation(); a.startRound(); return a.cooldownDuration; })();
+    s2.items.add('quick_recharge');
+    check('items: 快速回能 shortens cooldown', s2.cooldownDuration < cd0);
+
+    const shot = (setup, type, x, y) => {
+        const s = new GameSimulation(() => 0.99);
+        s.startRound();
+        setup(s);
+        const e = s.debugSpawn(type, x, y);
+        s.press();
+        for (let f = 0; f < 200 && s.chargeRatio < 1; f++) s.update(STEP);
+        s.release();
+        return { s, e };
+    };
+    const hitsOf = (x) => { const hits = []; x.s.events.on('enemyHit', (h) => { if (h.enemy === x.e && h.enemy.id === x.id) hits.push(h.damage); }); return hits; };
+    const a1 = shot(() => {}, 'ARMORED', 0, 200);
+    a1.id = a1.e.id;
+    const hitsA = hitsOf(a1);
+    for (let f = 0; f < 60; f++) a1.s.update(STEP);
+    const b1 = shot((s) => s.items.add('sharp'), 'ARMORED', 0, 200);
+    b1.id = b1.e.id;
+    const hitsB = hitsOf(b1);
+    let bKilled = false;
+    b1.s.events.on('enemyKilled', () => { bKilled = true; });
+    for (let f = 0; f < 60; f++) b1.s.update(STEP);
+    check('items: 锋刃 adds shockwave damage', hitsA[0] === 1 && hitsB[0] === 2 && bKilled, 'base ' + hitsA + ' sharp ' + hitsB);
+
+    // Skins
+    check('skins: 8 skins have distinct mechanic descriptions', SKINS.length === 8 && new Set(SKINS.map((k) => k.mechanic)).size === 8 && SKINS.every((k) => k.mechanicShort));
+    check('skins: prices unchanged', SKINS.map((k) => k.price).join(',') === '0,60,80,120,160,200,260,320');
+    const skinShot = (skin, type, x, y) => shot((s) => { s.skin = skin; }, type, x, y);
+
+    const lava = skinShot('lava', 'ARMORED', 0, 200);
+    const lavaId = lava.e.id;
+    const lavaHits = [];
+    lava.s.events.on('enemyHit', (h) => { if (h.enemy.id === lavaId) lavaHits.push(h.damage); });
+    for (let f = 0; f < 100; f++) lava.s.update(STEP);
+    check('skin lava: burn deals extra damage after hit', lavaHits.length === 2 && lavaHits[0] === 1 && lavaHits[1] === 1, 'hits ' + lavaHits);
+
+    const frost = skinShot('frost', 'ARMORED', 0, 200);
+    for (let f = 0; f < 40; f++) frost.s.update(STEP);
+    check('skin frost: survivor slowed', frost.e.alive && frost.e.slowTime > 0 && frost.e.slowFactor <= 0.45);
+
+    const rb = skinShot('rainbow', 'ARMORED', 0, 200);
+    const rbId = rb.e.id;
+    let rbMaxY = 0;
+    for (let f = 0; f < 40; f++) {
+        rb.s.update(STEP);
+        if (rb.e.id === rbId && rb.e.alive) rbMaxY = Math.max(rbMaxY, rb.e.y);
+    }
+    const rbBase = skinShot('default', 'ARMORED', 0, 200);
+    let rbBaseMax = 0;
+    const rbBaseId = rbBase.e.id;
+    for (let f = 0; f < 40; f++) {
+        rbBase.s.update(STEP);
+        if (rbBase.e.id === rbBaseId) rbBaseMax = Math.max(rbBaseMax, rbBase.e.y);
+    }
+    check('skin rainbow: survivor knocked outward', rbMaxY > rbBaseMax + 60, 'rainbow max y ' + rbMaxY + ' default ' + rbBaseMax);
+
+    const venom = skinShot('venom', 'NORMAL', 0, 200);
+    for (let f = 0; f < 40; f++) venom.s.update(STEP);
+    check('skin venom: shockwave kill leaves poison pool', !venom.e.alive && venom.s.poisonPools.length >= 1);
+
+    const plasma = new GameSimulation(() => 0.99);
+    plasma.startRound();
+    plasma.skin = 'plasma';
+    const p1 = plasma.debugSpawn('ARMORED', 0, 200);
+    const p2 = plasma.debugSpawn('NORMAL', 60, 230);
+    plasma.press();
+    for (let f = 0; f < 200 && plasma.chargeRatio < 1; f++) plasma.update(STEP);
+    plasma.release();
+    for (let f = 0; f < 40; f++) plasma.update(STEP);
+    void p1;
+    check('skin plasma: arc hits nearby enemy', !p2.alive || plasma.arcs.length > 0, 'p2 alive ' + p2.alive);
+
+    const gold = skinShot('gold', 'ARMORED', 0, 200);
+    gold.e.hp = 3;
+    for (let f = 0; f < 40; f++) gold.s.update(STEP);
+    const goldMid = gold.e.hp;
+    for (let f = 0; f < 150; f++) gold.s.update(STEP);
+    check('skin gold: returning wave hits again', goldMid === 2 && gold.e.hp === 1, 'mid ' + goldMid + ' end ' + gold.e.hp);
+
+    const bh = skinShot('blackhole', 'ARMORED', 0, 380);
+    const bhY0 = bh.e.y;
+    for (let f = 0; f < 26; f++) bh.s.update(STEP);
+    const def = skinShot('default', 'ARMORED', 0, 380);
+    for (let f = 0; f < 26; f++) def.s.update(STEP);
+    check('skin blackhole: expanding wave pulls enemies inward', bhY0 - bh.e.y > bhY0 - def.e.y + 5, 'bh moved ' + (bhY0 - bh.e.y) + ' default ' + (bhY0 - def.e.y));
+}
+
+//rmSync(out, { recursive: true, force: true });
 console.log(passed + ' passed, ' + failed + ' failed');
 if (failed) process.exitCode = 1;

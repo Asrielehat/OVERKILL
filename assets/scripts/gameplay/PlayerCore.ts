@@ -5,11 +5,15 @@ export class PlayerCore {
     readonly x = 0;
     readonly y = 0;
     readonly radius = GameConfig.core.radius;
-    readonly maxHp: number = GameConfig.core.hp;
+    maxHpBonus = 0;
+    get maxHp(): number {
+        return GameConfig.core.hp + this.maxHpBonus;
+    }
     hp: number = GameConfig.core.hp;
     hurtTime = 0;
 
     reset(): void {
+        this.maxHpBonus = 0;
         this.hp = this.maxHp;
         this.hurtTime = 0;
     }
