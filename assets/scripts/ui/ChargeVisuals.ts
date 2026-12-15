@@ -33,7 +33,7 @@ export const ChargeVisuals = {
     collapsingRings(chargeTime: number, ratio: number, coreRadius: number): RingLook[] {
         const rings: RingLook[] = [];
         const count = 3;
-        const outer = 250 + 40 * ratio;
+        const outer = 305 + 48 * ratio;
         const inner = coreRadius + 6;
         const speed = 0.75 + 0.55 * ratio;
         for (let i = 0; i < count; i++) {
@@ -56,7 +56,7 @@ export const ChargeVisuals = {
     beams(chargeTime: number, ratio: number, coreRadius: number): BeamLook[] {
         const beams: BeamLook[] = [];
         const count = 8;
-        const outer = 215 + 35 * ratio;
+        const outer = 262 + 42 * ratio;
         for (let i = 0; i < count; i++) {
             const phase = (chargeTime * (0.9 + 0.6 * ratio) + i / count) % 1;
             const eased = phase * phase;

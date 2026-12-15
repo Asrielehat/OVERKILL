@@ -5,7 +5,8 @@
  * PAUSED: the round is frozen (pause button or app went to background).
  * RESULT: the core reached 0 HP; shows the round summary.
  */
-export type GameState = 'HOME' | 'RUNNING' | 'PAUSED' | 'RESULT';
+/** SKINS: skin shop / selection screen opened from home (stage 3). */
+export type GameState = 'HOME' | 'RUNNING' | 'PAUSED' | 'RESULT' | 'SKINS';
 
 /** Stage 1 name kept as an alias. */
 export type RoundState = GameState;

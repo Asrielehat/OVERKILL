@@ -8,14 +8,32 @@ import { EnemyType, GameConfig } from '../assets/scripts/core/GameConfig';
 import { ComboSystem } from '../assets/scripts/gameplay/ComboSystem';
 import { GameSimulation } from '../assets/scripts/gameplay/GameSimulation';
 import { ToneSynth } from '../assets/scripts/systems/ToneSynth';
-import { ButtonId, Screens } from '../assets/scripts/ui/Screens';
+import { ButtonId, Screens, skinCardRect } from '../assets/scripts/ui/Screens';
+import { SaveSystem } from '../assets/scripts/systems/SaveSystem';
+import { SafeStorage } from '../assets/scripts/platform/Storage';
+import { SKINS, SkinDef, SkinSystem } from '../assets/scripts/systems/SkinSystem';
+import { CoinSystem } from '../assets/scripts/systems/CoinSystem';
 import { ChargeVisuals } from '../assets/scripts/ui/ChargeVisuals';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 const sim = new GameSimulation();
 const screens = new Screens();
+let browserStore: Storage | null = null;
+try {
+    browserStore = window.localStorage;
+    browserStore.getItem('overkill.probe');
+} catch {
+    browserStore = null;
+}
+const storage = new SafeStorage(browserStore);
+const save = new SaveSystem(storage);
+let skinNotice = '';
+let lastCoinsEarned = 0;
+let rewardRecorded = false;
+sim.bestScore = save.data.bestScore;
 const audio = new ToneSynth();
+audio.enabled = save.data.soundEnabled;
 
 const C = GameConfig.colors;
 const ENEMY_COLORS: Record<EnemyType, string> = {
@@ -138,12 +156,88 @@ function drawEnemy(type: EnemyType, x: number, y: number, radius: number, hp: nu
     ctx.stroke();
 }
 
+function skinColor(): string {
+    const skin = SkinSystem.get(save.selectedSkin) || SKINS[0];
+    return skin.style === 'rainbow' ? SkinSystem.rainbowColor(time) : skin.color;
+}
+
+function skinAccent(): string {
+    const skin = SkinSystem.get(save.selectedSkin) || SKINS[0];
+    return skin.style === 'rainbow' ? SkinSystem.rainbowColor(time, 0.5) : skin.accent;
+}
+
+/** Small decorations that make each skin recognizable. Drawn on the core body. */
+function drawSkinDetail(x: number, y: number, r: number, skin: SkinDef): void {
+    ctx.save();
+    circle(x, y, r * 0.92);
+    ctx.clip();
+    if (skin.style === 'lava') {
+        ctx.strokeStyle = rgba(skin.accent, 0.85);
+        ctx.lineWidth = Math.max(1.5, r * 0.08);
+        ctx.beginPath();
+        ctx.moveTo(x - r * 0.7, y - r * 0.2);
+        ctx.lineTo(x - r * 0.2, y + r * 0.15);
+        ctx.lineTo(x + r * 0.1, y - r * 0.25);
+        ctx.lineTo(x + r * 0.65, y + r * 0.3);
+        ctx.moveTo(x - r * 0.3, y + r * 0.6);
+        ctx.lineTo(x + r * 0.15, y + r * 0.25);
+        ctx.stroke();
+    } else if (skin.style === 'venom') {
+        ctx.fillStyle = rgba(skin.accent, 0.7);
+        const dots = [[-0.4, 0.3, 0.16], [0.35, 0.4, 0.12], [0.3, -0.4, 0.18], [-0.35, -0.35, 0.1]];
+        for (const d of dots) {
+            circle(x + d[0] * r, y - d[1] * r, d[2] * r);
+            ctx.fill();
+        }
+    } else if (skin.style === 'plasma') {
+        ctx.strokeStyle = rgba(skin.accent, 0.8);
+        ctx.lineWidth = Math.max(1.5, r * 0.07);
+        ctx.beginPath();
+        ctx.arc(x, y, r * 0.62, time * 2, time * 2 + Math.PI * 1.2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x, y, r * 0.62, time * 2 + Math.PI, time * 2 + Math.PI * 1.8);
+        ctx.stroke();
+    } else if (skin.style === 'gold') {
+        ctx.strokeStyle = rgba(skin.accent, 0.9);
+        ctx.lineWidth = Math.max(1.5, r * 0.08);
+        circle(x, y, r * 0.7);
+        ctx.stroke();
+    } else if (skin.style === 'frost') {
+        ctx.strokeStyle = rgba('#FFFFFF', 0.85);
+        ctx.lineWidth = Math.max(1.2, r * 0.06);
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+            const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + Math.cos(a) * r * 0.75, y - Math.sin(a) * r * 0.75);
+        }
+        ctx.stroke();
+    } else if (skin.style === 'blackhole') {
+        circle(x, y, r * 0.62);
+        ctx.fillStyle = '#05030C';
+        ctx.fill();
+        ctx.strokeStyle = rgba(skin.color, 0.9);
+        ctx.lineWidth = Math.max(1.5, r * 0.08);
+        ctx.stroke();
+    } else if (skin.style === 'rainbow') {
+        for (let i = 0; i < 3; i++) {
+            ctx.strokeStyle = rgba(SkinSystem.rainbowColor(time, i / 3), 0.85);
+            ctx.lineWidth = Math.max(1.5, r * 0.1);
+            circle(x, y, r * (0.35 + i * 0.2));
+            ctx.stroke();
+        }
+    }
+    ctx.restore();
+}
+
 function drawCore(): void {
     const core = sim.core;
     const pulseSpeed = sim.charging ? 3 + 10 * sim.chargeRatio : 3;
     const pulse = 1 + Math.sin(time * pulseSpeed) * (sim.charging ? 0.05 + 0.05 * sim.chargeRatio : 0.05);
     const dead = sim.state === 'RESULT';
-    const base = core.hurtTime > 0 ? C.danger : C.energy;
+    const skinMain = skinColor();
+    const base = core.hurtTime > 0 ? C.danger : skinMain;
     const ringRadius = core.radius + 22;
     const running = sim.state === 'RUNNING' || sim.state === 'PAUSED';
     const ratio = sim.chargeRatio;
@@ -221,9 +315,15 @@ function drawCore(): void {
     ctx.strokeStyle = dead ? rgba(C.danger, 0.63) : sim.charging && ratio >= 1 ? '#FFFFFF' : base;
     ctx.stroke();
     if (!sim.charging) {
-        circle(0, 0, core.radius * 0.35);
-        ctx.fillStyle = dead ? C.danger : '#FFFFFF';
-        ctx.fill();
+        const skin = SkinSystem.get(save.selectedSkin) || SKINS[0];
+        if (!dead && skin.style !== 'plain') {
+            drawSkinDetail(0, 0, core.radius * scale, skin);
+        }
+        if (skin.style !== 'blackhole' || dead) {
+            circle(0, 0, core.radius * 0.35);
+            ctx.fillStyle = dead ? C.danger : '#FFFFFF';
+            ctx.fill();
+        }
     }
 }
 
@@ -336,10 +436,79 @@ function text(value: string, x: number, y: number, size: number, color: string):
     ctx.fillText(value, x, -y);
 }
 
+function drawSkinPreview(skin: SkinDef, x: number, y: number, r: number, locked: boolean): void {
+    const main = skin.style === 'rainbow' ? SkinSystem.rainbowColor(time) : skin.color;
+    circle(x, -y, r * 1.35);
+    ctx.fillStyle = rgba(main, locked ? 0.08 : 0.16);
+    ctx.fill();
+    circle(x, -y, r);
+    ctx.fillStyle = skin.style === 'blackhole' ? '#0A0714' : rgba(main, locked ? 0.25 : 0.45);
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = locked ? rgba(main, 0.55) : main;
+    ctx.stroke();
+    if (skin.style !== 'plain') {
+        drawSkinDetail(x, -y, r, skin);
+    }
+    if (skin.style !== 'blackhole') {
+        circle(x, -y, r * 0.32);
+        ctx.fillStyle = locked ? rgba('#FFFFFF', 0.6) : '#FFFFFF';
+        ctx.fill();
+    }
+}
+
+function drawSkinScreen(): void {
+    text('皮肤', 0, 520, 56, C.text);
+    text('金币 ' + save.data.totalCoins, 0, 455, 32, C.coin);
+    SKINS.forEach((skin, i) => {
+        const r = skinCardRect(i);
+        const unlocked = save.isUnlocked(skin.id);
+        const selected = save.selectedSkin === skin.id;
+        roundRect(r.x - r.w / 2, -r.y - r.h / 2, r.w, r.h, 18);
+        ctx.fillStyle = selected ? rgba(C.energy, 0.16) : 'rgba(20, 30, 52, 0.86)';
+        ctx.fill();
+        ctx.lineWidth = selected ? 4 : 2;
+        ctx.strokeStyle = selected ? C.energy : 'rgba(234, 242, 255, 0.28)';
+        ctx.stroke();
+        drawSkinPreview(skin, r.x - 78, r.y + 8, 40, !unlocked);
+        text(skin.name, r.x + 48, r.y + 36, 26, unlocked ? C.text : rgba(C.text, 0.7));
+        if (selected) {
+            text('使用中', r.x + 48, r.y - 8, 24, C.energy);
+        } else if (unlocked) {
+            text('点击选择', r.x + 48, r.y - 8, 22, C.text);
+        } else {
+            const afford = save.coins >= skin.price;
+            text(skin.price + ' 金币', r.x + 48, r.y - 4, 24, afford ? C.coin : C.danger);
+            text(afford ? '点击解锁' : '金币不足', r.x + 48, r.y - 38, 20, afford ? C.text : rgba(C.danger, 0.85));
+        }
+    });
+    if (skinNotice) {
+        text(skinNotice, 0, -440, 24, C.coin);
+    }
+}
+
+function onSkinCard(index: number): void {
+    const skin = SKINS[index];
+    if (!skin) return;
+    if (save.isUnlocked(skin.id)) {
+        save.select(skin.id);
+        skinNotice = '已选择 ' + skin.name;
+        return;
+    }
+    const result = save.buy(skin.id);
+    if (result === 'bought') {
+        skinNotice = '已解锁并选择 ' + skin.name;
+    } else if (result === 'not-enough-coins') {
+        skinNotice = '金币不足，需要 ' + skin.price + ' 金币';
+    }
+}
+
 function drawButtons(): void {
     for (const b of screens.buttons(sim.state, audio.enabled)) {
+        if (b.skinIndex !== undefined) continue;
+        const primary = b.id === 'start' || b.id === 'again' || b.id === 'resume' || b.id === 'skins';
         roundRect(b.x - b.w / 2, -b.y - b.h / 2, b.w, b.h, 16);
-        ctx.fillStyle = b.id === 'start' || b.id === 'again' || b.id === 'resume' ? rgba(C.energy, 0.2) : 'rgba(20, 30, 52, 0.86)';
+        ctx.fillStyle = primary ? rgba(C.energy, 0.2) : 'rgba(20, 30, 52, 0.86)';
         ctx.fill();
         ctx.lineWidth = 3;
         ctx.strokeStyle = b.id === 'restart' && screens.confirmRestart ? C.danger : C.energy;
@@ -366,7 +535,7 @@ function draw(): void {
     ctx.save();
     ctx.translate(shakeX, shakeY);
 
-    if (sim.state !== 'HOME') {
+    if (sim.state !== 'HOME' && sim.state !== 'SKINS') {
         ctx.lineWidth = 1;
         circle(0, 0, GameConfig.shockwave.maxRadius);
         ctx.strokeStyle = rgba(C.energy, 0.11);
@@ -418,7 +587,9 @@ function draw(): void {
             ctx.stroke();
         }
     }
-    drawCore();
+    if (sim.state !== 'SKINS') {
+        drawCore();
+    }
     ctx.restore();
 
     if (sim.flash > 0) {
@@ -429,18 +600,14 @@ function draw(): void {
     if (sim.state === 'HOME') {
         text('OVERKILL', 0, 250, 84, C.energy);
         text('过载', 0, 165, 40, C.text);
-        text('最高分 ' + sim.bestScore, 0, 60, 30, C.text);
-        text('按住蓄力 · 松手发射冲击波', 0, -60, 26, C.text);
+        text('最高分 ' + save.data.bestScore, 0, 118, 30, C.text);
+        text('金币 ' + save.data.totalCoins, 0, 78, 30, C.coin);
+    } else if (sim.state === 'SKINS') {
+        drawSkinScreen();
     } else {
         text(String(sim.score), 0, top - 70, 56, C.text);
         text('HP ' + sim.core.hp + ' / ' + sim.core.maxHp, -280, top - 70, 30, sim.core.hp <= 1 ? C.danger : C.text);
         if (sim.combo.count >= 2) text(sim.combo.count + ' 连击', 0, top - 130, 32, C.combo);
-        if (sim.state === 'RUNNING' && sim.survivalTime < 5) {
-            text(sim.cooldownLeft > 0 ? '冷却中…' : '按住蓄力 · 松手发射', 0, -120, 26, C.text);
-        }
-        if (sim.charging) {
-            text(sim.chargeRatio >= 1 ? '满蓄力' : '蓄力 ' + Math.round(sim.chargeRatio * 100) + '%', 0, 120, 26, C.energy);
-        }
         if (comboTextTime > 0) text(comboText, 0, 230, 52, C.combo);
         if (phaseTextTime > 0) text(phaseText, 0, -230, 36, sim.difficulty.overload ? C.danger : C.energy);
     }
@@ -467,7 +634,10 @@ function draw(): void {
         text((r.isNewBest ? '新纪录！ ' : '') + '最高分 ' + r.bestScore, 0, 90, 30, r.isNewBest ? C.coin : C.text);
         text('生存时间 ' + r.survivalTime.toFixed(1) + ' 秒', 0, 20, 30, C.text);
         text('最高连击 ' + r.maxCombo, 0, -30, 30, C.combo);
-        text('含生存奖励 ' + r.survivalBonus, 0, -80, 24, C.text);
+        text('含生存奖励 ' + r.survivalBonus, 0, -72, 24, C.text);
+        const reward = CoinSystem.reward(r.score, r.survivalTime);
+        text('金币 +' + lastCoinsEarned + '（基础 ' + reward.base + ' + 分数 ' + reward.scorePart + ' + 生存 ' + reward.survivalPart + '）', 0, -110, 24, C.coin);
+        text('金币 ' + save.data.totalCoins, 0, -146, 26, C.coin);
     }
     drawButtons();
     ctx.restore();
@@ -479,10 +649,12 @@ function activate(id: ButtonId): void {
         case 'start':
         case 'again':
             screens.confirmRestart = false;
+            rewardRecorded = false;
             sim.startRound();
             break;
         case 'sound':
             audio.enabled = !audio.enabled;
+            save.setSoundEnabled(audio.enabled);
             break;
         case 'pause':
             sim.pause();
@@ -494,6 +666,7 @@ function activate(id: ButtonId): void {
         case 'restart':
             if (screens.confirmRestart) {
                 screens.confirmRestart = false;
+                rewardRecorded = false;
                 sim.startRound();
             } else {
                 screens.confirmRestart = true;
@@ -502,6 +675,23 @@ function activate(id: ButtonId): void {
         case 'home':
             screens.confirmRestart = false;
             sim.goHome();
+            break;
+        case 'skins':
+            skinNotice = '';
+            sim.openSkins();
+            break;
+        case 'skinBack':
+            sim.closeSkins();
+            break;
+        case 'skin0':
+        case 'skin1':
+        case 'skin2':
+        case 'skin3':
+        case 'skin4':
+        case 'skin5':
+        case 'skin6':
+        case 'skin7':
+            onSkinCard(Number(id.slice(4)));
             break;
     }
 }
@@ -563,7 +753,17 @@ sim.events.on('comboThreshold', (p) => {
     comboTextTime = GameConfig.feedback.comboTextTime;
 });
 sim.events.on('coreHit', () => audio.play('hurt'));
-sim.events.on('gameOver', () => audio.play('gameover'));
+sim.events.on('gameOver', () => {
+    audio.play('gameover');
+    if (!rewardRecorded && sim.lastResult) {
+        rewardRecorded = true;
+        const rec = save.recordRound(sim.lastResult.score, sim.lastResult.survivalTime);
+        lastCoinsEarned = rec.coinsEarned;
+        sim.bestScore = save.data.bestScore;
+        sim.lastResult.bestScore = save.data.bestScore;
+        sim.lastResult.isNewBest = rec.isNewBest;
+    }
+});
 sim.events.on('phaseChange', (p) => {
     if (p.name) {
         phaseText = p.name;
@@ -589,4 +789,5 @@ requestAnimationFrame(frame);
 (window as unknown as { __overkill: GameSimulation; __screens: Screens; __audio: ToneSynth }).__overkill = sim;
 (window as unknown as { __screens: Screens }).__screens = screens;
 (window as unknown as { __audio: ToneSynth }).__audio = audio;
+(window as unknown as { __save: SaveSystem }).__save = save;
 void ComboSystem;

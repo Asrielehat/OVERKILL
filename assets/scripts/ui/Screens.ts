@@ -12,7 +12,17 @@ export type ButtonId =
     | 'resume'
     | 'restart'
     | 'home'
-    | 'again';
+    | 'again'
+    | 'skins'
+    | 'skinBack'
+    | 'skin0'
+    | 'skin1'
+    | 'skin2'
+    | 'skin3'
+    | 'skin4'
+    | 'skin5'
+    | 'skin6'
+    | 'skin7';
 
 export interface ButtonRect {
     id: ButtonId;
@@ -23,6 +33,17 @@ export interface ButtonRect {
     h: number;
     /** Small square icon button. */
     icon?: boolean;
+    /** Skin index for skin cards. */
+    skinIndex?: number;
+}
+
+export const SKIN_CARD_IDS: ButtonId[] = ['skin0', 'skin1', 'skin2', 'skin3', 'skin4', 'skin5', 'skin6', 'skin7'];
+
+/** Skin card layout: 2 columns x 4 rows. */
+export function skinCardRect(index: number): { x: number; y: number; w: number; h: number } {
+    const col = index % 2;
+    const row = Math.floor(index / 2);
+    return { x: col === 0 ? -160 : 160, y: 300 - row * 190, w: 290, h: 170 };
 }
 
 export class Screens {
@@ -33,8 +54,9 @@ export class Screens {
         switch (state) {
             case 'HOME':
                 return [
-                    { id: 'start', label: '开始游戏', x: 0, y: -190, w: 300, h: 96 },
-                    { id: 'sound', label: soundEnabled ? '音效 开' : '音效 关', x: 0, y: -320, w: 200, h: 64 },
+                    { id: 'start', label: '开始游戏', x: 0, y: -170, w: 300, h: 96 },
+                    { id: 'skins', label: '皮肤', x: 0, y: -290, w: 300, h: 80 },
+                    { id: 'sound', label: soundEnabled ? '音效 开' : '音效 关', x: 0, y: -395, w: 200, h: 64 },
                 ];
             case 'RUNNING':
                 return [
@@ -53,10 +75,18 @@ export class Screens {
                     { id: 'home', label: '返回首页', x: 0, y: -220, w: 320, h: 88 },
                     { id: 'sound', label: soundEnabled ? '音效 开' : '音效 关', x: 0, y: -340, w: 200, h: 64 },
                 ];
+            case 'SKINS': {
+                const cards: ButtonRect[] = SKIN_CARD_IDS.map((id, i) => {
+                    const r = skinCardRect(i);
+                    return { id, label: '', x: r.x, y: r.y, w: r.w, h: r.h, skinIndex: i };
+                });
+                cards.push({ id: 'skinBack', label: '返回', x: 0, y: -520, w: 260, h: 80 });
+                return cards;
+            }
             case 'RESULT':
                 return [
-                    { id: 'again', label: '再来一局', x: 0, y: -230, w: 320, h: 92 },
-                    { id: 'home', label: '返回首页', x: 0, y: -350, w: 320, h: 84 },
+                    { id: 'again', label: '再来一局', x: 0, y: -250, w: 320, h: 92 },
+                    { id: 'home', label: '返回首页', x: 0, y: -360, w: 320, h: 84 },
                 ];
         }
         return [];

@@ -193,6 +193,18 @@ export class GameSimulation {
         this.events.emit('roundStart', { round: this.round });
     }
 
+    openSkins(): void {
+        if (this.state === 'HOME') {
+            this.setState('SKINS');
+        }
+    }
+
+    closeSkins(): void {
+        if (this.state === 'SKINS') {
+            this.setState('HOME');
+        }
+    }
+
     goHome(): void {
         this.cancelCharge();
         this.setState('HOME');

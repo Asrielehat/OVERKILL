@@ -28,6 +28,7 @@ execFileSync(process.execPath, [
     join(root, 'assets', 'scripts', 'gameplay', 'GameSimulation.ts'),
     join(root, 'assets', 'scripts', 'ui', 'Screens.ts'),
     join(root, 'assets', 'scripts', 'ui', 'ChargeVisuals.ts'),
+    join(root, 'assets', 'scripts', 'systems', 'SaveSystem.ts'),
 ], { stdio: 'inherit' });
 writeFileSync(join(out, 'package.json'), '{"type":"commonjs"}');
 
@@ -37,6 +38,10 @@ const { GameConfig } = require(join(out, 'core', 'GameConfig.js'));
 const { DifficultySystem } = require(join(out, 'systems', 'DifficultySystem.js'));
 const { Screens } = require(join(out, 'ui', 'Screens.js'));
 const { ChargeVisuals } = require(join(out, 'ui', 'ChargeVisuals.js'));
+const { SaveSystem } = require(join(out, 'systems', 'SaveSystem.js'));
+const { CoinSystem } = require(join(out, 'systems', 'CoinSystem.js'));
+const { SKINS } = require(join(out, 'systems', 'SkinSystem.js'));
+const { MemoryStorage, SafeStorage } = require(join(out, 'platform', 'Storage.js'));
 
 let passed = 0;
 let failed = 0;
@@ -78,7 +83,8 @@ function arena() {
 const alive = (sim, type) => sim.enemies.filter((e) => e.alive && (!type || e.type === type));
 
 // Config.
-check('config: shockwave max radius 360', GameConfig.shockwave.maxRadius === 360);
+check('config: shockwave max radius 440 (was 360)', GameConfig.shockwave.maxRadius === 440);
+check('config: quick-release radius 170 (was 140)', GameConfig.charge.minRadius === 170);
 check('config: expand time 0.45s', GameConfig.shockwave.expandTime === 0.45);
 check('config: cooldown 1.2s', GameConfig.shockwave.cooldown === 1.2);
 check('config: base damage 1', GameConfig.shockwave.baseDamage === 1);
@@ -116,9 +122,9 @@ check('config: core HP 3', GameConfig.core.hp === 3);
         shoot(sim, hold);
         radii.push(sim.shockwaves[0] ? sim.shockwaves[0].targetRadius : -1);
     }
-    check('quick release gives about the minimum radius', Math.abs(radii[0] - GameConfig.charge.minRadius) < 20, 'r ' + radii[0]);
+    check('quick release gives about the minimum radius', Math.abs(radii[0] - GameConfig.charge.minRadius) < 25, 'r ' + radii[0]);
     check('longer charge gives a larger shockwave', radii[0] < radii[1] && radii[1] < radii[2] && radii[2] < radii[3], radii.join(','));
-    check('full charge reaches max radius 360', Math.abs(radii[3] - 360) < 0.001, 'r ' + radii[3]);
+    check('full charge reaches max radius 440', Math.abs(radii[3] - 440) < 0.001, 'r ' + radii[3]);
     console.log('   radii for holds 0.06/0.3/0.6/1.2s: ' + radii.map((r) => r.toFixed(1)).join(' / '));
 }
 
@@ -480,6 +486,101 @@ check('config: core HP 3', GameConfig.core.hp === 3);
     check('visual: core tremor grows with charge', Math.hypot(t1.x, t1.y) >= Math.hypot(low.x, low.y) - 3 && (3 + 8) > 3);
     const rings = ChargeVisuals.collapsingRings(0.3, 0.5, 34);
     check('visual: collapsing rings exist while charging', rings.length === 3 && rings.every((r) => r.radius > 0));
+}
+
+
+{
+    // Stage 3: coins
+    const c = GameConfig.coins;
+    const r1 = CoinSystem.reward(0, 0);
+    check('coins: zero round gives the base reward', r1.total === c.baseReward, 'total ' + r1.total);
+    const r2 = CoinSystem.reward(500, 60);
+    const expected = c.baseReward + Math.floor(500 / c.scorePerCoin) + Math.floor(60 / c.secondsPerCoin);
+    check('coins: reward = base + score part + survival part', r2.total === expected && r2.scorePart === 10 && r2.survivalPart === 6, JSON.stringify(r2));
+    const r3 = CoinSystem.reward(-50, NaN);
+    check('coins: negative or invalid input counts as 0', r3.total === c.baseReward);
+    const r4 = CoinSystem.reward(1e12, 1e12);
+    check('coins: reward is capped', r4.total <= c.maxRewardPerRound && Number.isFinite(r4.total));
+    check('coins: there are 8 skins', SKINS.length === 8, 'skins ' + SKINS.length);
+    check('coins: default skin is free', SKINS[0].price === 0);
+}
+{
+    // Stage 3: save, purchase, persistence
+    const mem = new MemoryStorage();
+    const save = new SaveSystem(mem);
+    check('save: fresh start uses defaults', save.data.totalCoins === 0 && save.data.bestScore === 0 && save.selectedSkin === 'default' && !save.hadSave);
+    const buyPoor = save.buy('lava');
+    check('save: cannot buy with a negative-going balance (not enough coins)', buyPoor === 'not-enough-coins' && save.coins === 0 && !save.isUnlocked('lava'), buyPoor);
+    check('save: cannot select a locked skin', save.select('gold') === false && save.selectedSkin === 'default');
+    save.recordRound(1000, 100); // 5 + 20 + 10 = 35
+    check('save: round reward added to coins', save.coins === 35, 'coins ' + save.coins);
+    save.recordRound(2000, 50); // 5 + 40 + 5 = 50 => 85
+    check('save: coins accumulate and best score stored', save.coins === 85 && save.data.bestScore === 2000 && save.data.totalGames === 2, 'coins ' + save.coins);
+    const buy1 = save.buy('lava'); // 60
+    check('save: buying an affordable skin deducts the price and selects it', buy1 === 'bought' && save.coins === 25 && save.isUnlocked('lava') && save.selectedSkin === 'lava', buy1 + ' coins ' + save.coins);
+    const buy2 = save.buy('lava');
+    check('save: buying an owned skin does not charge again', buy2 === 'already-unlocked' && save.coins === 25);
+    check('save: coins never negative after failed purchase', save.buy('rainbow') === 'not-enough-coins' && save.coins === 25);
+    save.select('default');
+    save.setSoundEnabled(false);
+
+    // restart: new SaveSystem over the same storage
+    const again = new SaveSystem(mem);
+    check('save: coins persist after restart', again.coins === 25, 'coins ' + again.coins);
+    check('save: best score persists after restart', again.data.bestScore === 2000);
+    check('save: unlocked skins persist after restart', again.isUnlocked('lava') && !again.isUnlocked('gold'));
+    check('save: selected skin persists after restart', again.selectedSkin === 'default');
+    check('save: sound setting persists after restart', again.data.soundEnabled === false);
+    check('save: saved data has a schema version', JSON.parse(mem.getItem(GameConfig.save.key)).schemaVersion === GameConfig.save.schemaVersion);
+
+    // corrupt saves
+    const bad = ['{not json', 'null', '[]', '42', '"text"', '{}', '{"schemaVersion":1,"totalCoins":-5,"unlockedSkins":"x","selectedSkin":"nope"}', '{"schemaVersion":99,"totalCoins":10}'];
+    let recoveredAll = true;
+    for (const text of bad) {
+        const m = new MemoryStorage();
+        m.setItem(GameConfig.save.key, text);
+        let s;
+        try {
+            s = new SaveSystem(m);
+        } catch {
+            recoveredAll = false;
+            continue;
+        }
+        const d = s.data;
+        if (!(d.totalCoins >= 0 && d.unlockedSkins.indexOf('default') >= 0 && d.unlockedSkins.indexOf(d.selectedSkin) >= 0)) recoveredAll = false;
+        if (text !== bad[6] && !s.recoveredFromCorrupt) recoveredAll = false;
+    }
+    check('save: corrupt or invalid saves recover to safe data without throwing', recoveredAll);
+    const partial = new MemoryStorage();
+    partial.setItem(GameConfig.save.key, bad[6]);
+    const ps = new SaveSystem(partial);
+    check('save: invalid fields are repaired individually', ps.coins === 0 && ps.selectedSkin === 'default');
+
+    // storage that throws
+    const throwing = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
+    let okThrow = true;
+    try {
+        const ts = new SaveSystem(new SafeStorage(throwing));
+        ts.recordRound(100, 10);
+    } catch {
+        okThrow = false;
+    }
+    check('save: unavailable storage does not prevent the game from starting', okThrow);
+}
+{
+    // Stage 3: skin screen navigation
+    const sim = new GameSimulation(() => 0.5);
+    const screens = new Screens();
+    check('skins: home has a skins button', screens.buttons('HOME', true).some((b) => b.id === 'skins'));
+    sim.openSkins();
+    const cards = screens.buttons('SKINS', true).filter((b) => b.skinIndex !== undefined);
+    check('skins: opening skins from home shows 8 cards and back', sim.state === 'SKINS' && cards.length === 8 && screens.buttons('SKINS', true).some((b) => b.id === 'skinBack'));
+    check('skins: cards do not overlap each other', cards.every((a, i) => cards.every((b, j) => i === j || Math.abs(a.x - b.x) >= a.w || Math.abs(a.y - b.y) >= a.h)));
+    sim.closeSkins();
+    check('skins: back returns home', sim.state === 'HOME');
+    sim.startRound();
+    sim.openSkins();
+    check('skins: cannot open skins during a round', sim.state === 'RUNNING');
 }
 
 rmSync(out, { recursive: true, force: true });

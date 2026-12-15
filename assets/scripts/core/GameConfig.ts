@@ -36,8 +36,8 @@ export const GameConfig = {
     },
 
     shockwave: {
-        /** Maximum shockwave radius at full charge, design units. */
-        maxRadius: 360,
+        /** Maximum shockwave radius at full charge, design units. Was 360 before the range increase. */
+        maxRadius: 440,
         /** Time for a full-radius shockwave to expand, seconds. Smaller waves keep the same expansion speed. */
         expandTime: 0.45,
         /** Seconds after a shot before the next charge can start. */
@@ -56,8 +56,8 @@ export const GameConfig = {
     charge: {
         /** Seconds of holding to reach full charge. */
         fullTime: 0.9,
-        /** Radius of a quick press-and-release shot. */
-        minRadius: 140,
+        /** Radius of a quick press-and-release shot. Was 140 before the range increase. */
+        minRadius: 170,
         /** A press shorter than this is ignored (no shot, no cooldown). */
         minHoldTime: 0.04,
     },
@@ -176,8 +176,8 @@ export const GameConfig = {
         chargeParticleRateMin: 30,
         chargeParticleRateMax: 95,
         /** Distance from the core where inward particles appear. */
-        chargeParticleSpawnMin: 150,
-        chargeParticleSpawnMax: 300,
+        chargeParticleSpawnMin: 185,
+        chargeParticleSpawnMax: 365,
         /** Outward sparks on release, at charge 0 and at full charge. */
         releaseSparksMin: 14,
         releaseSparksMax: 34,
@@ -186,6 +186,26 @@ export const GameConfig = {
         /** Combo text and flash durations. */
         comboTextTime: 0.9,
         flashTime: 0.18,
+    },
+
+
+    /**
+     * Stage 3 coins. Reward = base + floor(score / scorePerCoin) + floor(survivalSeconds / secondsPerCoin).
+     * Rewards and balance are clamped so corrupt or huge values cannot overflow.
+     */
+    coins: {
+        baseReward: 5,
+        /** Score needed for one coin. */
+        scorePerCoin: 50,
+        /** Survival seconds needed for one coin. */
+        secondsPerCoin: 10,
+        maxRewardPerRound: 100000,
+        maxBalance: 99999999,
+    },
+
+    save: {
+        key: 'overkill.save',
+        schemaVersion: 1,
     },
 
     /** Frame delta is clamped so a hitch cannot teleport enemies through the core. */

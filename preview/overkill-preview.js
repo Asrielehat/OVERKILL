@@ -21,13 +21,32 @@ const { GameConfig } = __require("assets/scripts/core/GameConfig.js");
 const { ComboSystem } = __require("assets/scripts/gameplay/ComboSystem.js");
 const { GameSimulation } = __require("assets/scripts/gameplay/GameSimulation.js");
 const { ToneSynth } = __require("assets/scripts/systems/ToneSynth.js");
-const { Screens } = __require("assets/scripts/ui/Screens.js");
+const { Screens, skinCardRect } = __require("assets/scripts/ui/Screens.js");
+const { SaveSystem } = __require("assets/scripts/systems/SaveSystem.js");
+const { SafeStorage } = __require("assets/scripts/platform/Storage.js");
+const { SKINS, SkinSystem } = __require("assets/scripts/systems/SkinSystem.js");
+const { CoinSystem } = __require("assets/scripts/systems/CoinSystem.js");
 const { ChargeVisuals } = __require("assets/scripts/ui/ChargeVisuals.js");
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const sim = new GameSimulation();
 const screens = new Screens();
+let browserStore = null;
+try {
+    browserStore = window.localStorage;
+    browserStore.getItem('overkill.probe');
+}
+catch (_a) {
+    browserStore = null;
+}
+const storage = new SafeStorage(browserStore);
+const save = new SaveSystem(storage);
+let skinNotice = '';
+let lastCoinsEarned = 0;
+let rewardRecorded = false;
+sim.bestScore = save.data.bestScore;
 const audio = new ToneSynth();
+audio.enabled = save.data.soundEnabled;
 const C = GameConfig.colors;
 const ENEMY_COLORS = {
     NORMAL: C.danger,
@@ -142,12 +161,91 @@ function drawEnemy(type, x, y, radius, hp, maxHp, flash) {
     ctx.strokeStyle = flash ? '#FFFFFF' : color;
     ctx.stroke();
 }
+function skinColor() {
+    const skin = SkinSystem.get(save.selectedSkin) || SKINS[0];
+    return skin.style === 'rainbow' ? SkinSystem.rainbowColor(time) : skin.color;
+}
+function skinAccent() {
+    const skin = SkinSystem.get(save.selectedSkin) || SKINS[0];
+    return skin.style === 'rainbow' ? SkinSystem.rainbowColor(time, 0.5) : skin.accent;
+}
+/** Small decorations that make each skin recognizable. Drawn on the core body. */
+function drawSkinDetail(x, y, r, skin) {
+    ctx.save();
+    circle(x, y, r * 0.92);
+    ctx.clip();
+    if (skin.style === 'lava') {
+        ctx.strokeStyle = rgba(skin.accent, 0.85);
+        ctx.lineWidth = Math.max(1.5, r * 0.08);
+        ctx.beginPath();
+        ctx.moveTo(x - r * 0.7, y - r * 0.2);
+        ctx.lineTo(x - r * 0.2, y + r * 0.15);
+        ctx.lineTo(x + r * 0.1, y - r * 0.25);
+        ctx.lineTo(x + r * 0.65, y + r * 0.3);
+        ctx.moveTo(x - r * 0.3, y + r * 0.6);
+        ctx.lineTo(x + r * 0.15, y + r * 0.25);
+        ctx.stroke();
+    }
+    else if (skin.style === 'venom') {
+        ctx.fillStyle = rgba(skin.accent, 0.7);
+        const dots = [[-0.4, 0.3, 0.16], [0.35, 0.4, 0.12], [0.3, -0.4, 0.18], [-0.35, -0.35, 0.1]];
+        for (const d of dots) {
+            circle(x + d[0] * r, y - d[1] * r, d[2] * r);
+            ctx.fill();
+        }
+    }
+    else if (skin.style === 'plasma') {
+        ctx.strokeStyle = rgba(skin.accent, 0.8);
+        ctx.lineWidth = Math.max(1.5, r * 0.07);
+        ctx.beginPath();
+        ctx.arc(x, y, r * 0.62, time * 2, time * 2 + Math.PI * 1.2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x, y, r * 0.62, time * 2 + Math.PI, time * 2 + Math.PI * 1.8);
+        ctx.stroke();
+    }
+    else if (skin.style === 'gold') {
+        ctx.strokeStyle = rgba(skin.accent, 0.9);
+        ctx.lineWidth = Math.max(1.5, r * 0.08);
+        circle(x, y, r * 0.7);
+        ctx.stroke();
+    }
+    else if (skin.style === 'frost') {
+        ctx.strokeStyle = rgba('#FFFFFF', 0.85);
+        ctx.lineWidth = Math.max(1.2, r * 0.06);
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+            const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + Math.cos(a) * r * 0.75, y - Math.sin(a) * r * 0.75);
+        }
+        ctx.stroke();
+    }
+    else if (skin.style === 'blackhole') {
+        circle(x, y, r * 0.62);
+        ctx.fillStyle = '#05030C';
+        ctx.fill();
+        ctx.strokeStyle = rgba(skin.color, 0.9);
+        ctx.lineWidth = Math.max(1.5, r * 0.08);
+        ctx.stroke();
+    }
+    else if (skin.style === 'rainbow') {
+        for (let i = 0; i < 3; i++) {
+            ctx.strokeStyle = rgba(SkinSystem.rainbowColor(time, i / 3), 0.85);
+            ctx.lineWidth = Math.max(1.5, r * 0.1);
+            circle(x, y, r * (0.35 + i * 0.2));
+            ctx.stroke();
+        }
+    }
+    ctx.restore();
+}
 function drawCore() {
     const core = sim.core;
     const pulseSpeed = sim.charging ? 3 + 10 * sim.chargeRatio : 3;
     const pulse = 1 + Math.sin(time * pulseSpeed) * (sim.charging ? 0.05 + 0.05 * sim.chargeRatio : 0.05);
     const dead = sim.state === 'RESULT';
-    const base = core.hurtTime > 0 ? C.danger : C.energy;
+    const skinMain = skinColor();
+    const base = core.hurtTime > 0 ? C.danger : skinMain;
     const ringRadius = core.radius + 22;
     const running = sim.state === 'RUNNING' || sim.state === 'PAUSED';
     const ratio = sim.chargeRatio;
@@ -218,9 +316,15 @@ function drawCore() {
     ctx.strokeStyle = dead ? rgba(C.danger, 0.63) : sim.charging && ratio >= 1 ? '#FFFFFF' : base;
     ctx.stroke();
     if (!sim.charging) {
-        circle(0, 0, core.radius * 0.35);
-        ctx.fillStyle = dead ? C.danger : '#FFFFFF';
-        ctx.fill();
+        const skin = SkinSystem.get(save.selectedSkin) || SKINS[0];
+        if (!dead && skin.style !== 'plain') {
+            drawSkinDetail(0, 0, core.radius * scale, skin);
+        }
+        if (skin.style !== 'blackhole' || dead) {
+            circle(0, 0, core.radius * 0.35);
+            ctx.fillStyle = dead ? C.danger : '#FFFFFF';
+            ctx.fill();
+        }
     }
 }
 function drawChargeField() {
@@ -334,10 +438,81 @@ function text(value, x, y, size, color) {
     ctx.textBaseline = 'middle';
     ctx.fillText(value, x, -y);
 }
+function drawSkinPreview(skin, x, y, r, locked) {
+    const main = skin.style === 'rainbow' ? SkinSystem.rainbowColor(time) : skin.color;
+    circle(x, -y, r * 1.35);
+    ctx.fillStyle = rgba(main, locked ? 0.08 : 0.16);
+    ctx.fill();
+    circle(x, -y, r);
+    ctx.fillStyle = skin.style === 'blackhole' ? '#0A0714' : rgba(main, locked ? 0.25 : 0.45);
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = locked ? rgba(main, 0.55) : main;
+    ctx.stroke();
+    if (skin.style !== 'plain') {
+        drawSkinDetail(x, -y, r, skin);
+    }
+    if (skin.style !== 'blackhole') {
+        circle(x, -y, r * 0.32);
+        ctx.fillStyle = locked ? rgba('#FFFFFF', 0.6) : '#FFFFFF';
+        ctx.fill();
+    }
+}
+function drawSkinScreen() {
+    text('皮肤', 0, 520, 56, C.text);
+    text('金币 ' + save.data.totalCoins, 0, 455, 32, C.coin);
+    SKINS.forEach((skin, i) => {
+        const r = skinCardRect(i);
+        const unlocked = save.isUnlocked(skin.id);
+        const selected = save.selectedSkin === skin.id;
+        roundRect(r.x - r.w / 2, -r.y - r.h / 2, r.w, r.h, 18);
+        ctx.fillStyle = selected ? rgba(C.energy, 0.16) : 'rgba(20, 30, 52, 0.86)';
+        ctx.fill();
+        ctx.lineWidth = selected ? 4 : 2;
+        ctx.strokeStyle = selected ? C.energy : 'rgba(234, 242, 255, 0.28)';
+        ctx.stroke();
+        drawSkinPreview(skin, r.x - 78, r.y + 8, 40, !unlocked);
+        text(skin.name, r.x + 48, r.y + 36, 26, unlocked ? C.text : rgba(C.text, 0.7));
+        if (selected) {
+            text('使用中', r.x + 48, r.y - 8, 24, C.energy);
+        }
+        else if (unlocked) {
+            text('点击选择', r.x + 48, r.y - 8, 22, C.text);
+        }
+        else {
+            const afford = save.coins >= skin.price;
+            text(skin.price + ' 金币', r.x + 48, r.y - 4, 24, afford ? C.coin : C.danger);
+            text(afford ? '点击解锁' : '金币不足', r.x + 48, r.y - 38, 20, afford ? C.text : rgba(C.danger, 0.85));
+        }
+    });
+    if (skinNotice) {
+        text(skinNotice, 0, -440, 24, C.coin);
+    }
+}
+function onSkinCard(index) {
+    const skin = SKINS[index];
+    if (!skin)
+        return;
+    if (save.isUnlocked(skin.id)) {
+        save.select(skin.id);
+        skinNotice = '已选择 ' + skin.name;
+        return;
+    }
+    const result = save.buy(skin.id);
+    if (result === 'bought') {
+        skinNotice = '已解锁并选择 ' + skin.name;
+    }
+    else if (result === 'not-enough-coins') {
+        skinNotice = '金币不足，需要 ' + skin.price + ' 金币';
+    }
+}
 function drawButtons() {
     for (const b of screens.buttons(sim.state, audio.enabled)) {
+        if (b.skinIndex !== undefined)
+            continue;
+        const primary = b.id === 'start' || b.id === 'again' || b.id === 'resume' || b.id === 'skins';
         roundRect(b.x - b.w / 2, -b.y - b.h / 2, b.w, b.h, 16);
-        ctx.fillStyle = b.id === 'start' || b.id === 'again' || b.id === 'resume' ? rgba(C.energy, 0.2) : 'rgba(20, 30, 52, 0.86)';
+        ctx.fillStyle = primary ? rgba(C.energy, 0.2) : 'rgba(20, 30, 52, 0.86)';
         ctx.fill();
         ctx.lineWidth = 3;
         ctx.strokeStyle = b.id === 'restart' && screens.confirmRestart ? C.danger : C.energy;
@@ -360,7 +535,7 @@ function draw() {
     const shakeY = sim.shake > 0 ? (Math.random() * 2 - 1) * sim.shake : 0;
     ctx.save();
     ctx.translate(shakeX, shakeY);
-    if (sim.state !== 'HOME') {
+    if (sim.state !== 'HOME' && sim.state !== 'SKINS') {
         ctx.lineWidth = 1;
         circle(0, 0, GameConfig.shockwave.maxRadius);
         ctx.strokeStyle = rgba(C.energy, 0.11);
@@ -413,7 +588,9 @@ function draw() {
             ctx.stroke();
         }
     }
-    drawCore();
+    if (sim.state !== 'SKINS') {
+        drawCore();
+    }
     ctx.restore();
     if (sim.flash > 0) {
         ctx.fillStyle = rgba(sim.flashColor, 0.27 * (sim.flash / GameConfig.feedback.flashTime));
@@ -422,20 +599,17 @@ function draw() {
     if (sim.state === 'HOME') {
         text('OVERKILL', 0, 250, 84, C.energy);
         text('过载', 0, 165, 40, C.text);
-        text('最高分 ' + sim.bestScore, 0, 60, 30, C.text);
-        text('按住蓄力 · 松手发射冲击波', 0, -60, 26, C.text);
+        text('最高分 ' + save.data.bestScore, 0, 118, 30, C.text);
+        text('金币 ' + save.data.totalCoins, 0, 78, 30, C.coin);
+    }
+    else if (sim.state === 'SKINS') {
+        drawSkinScreen();
     }
     else {
         text(String(sim.score), 0, top - 70, 56, C.text);
         text('HP ' + sim.core.hp + ' / ' + sim.core.maxHp, -280, top - 70, 30, sim.core.hp <= 1 ? C.danger : C.text);
         if (sim.combo.count >= 2)
             text(sim.combo.count + ' 连击', 0, top - 130, 32, C.combo);
-        if (sim.state === 'RUNNING' && sim.survivalTime < 5) {
-            text(sim.cooldownLeft > 0 ? '冷却中…' : '按住蓄力 · 松手发射', 0, -120, 26, C.text);
-        }
-        if (sim.charging) {
-            text(sim.chargeRatio >= 1 ? '满蓄力' : '蓄力 ' + Math.round(sim.chargeRatio * 100) + '%', 0, 120, 26, C.energy);
-        }
         if (comboTextTime > 0)
             text(comboText, 0, 230, 52, C.combo);
         if (phaseTextTime > 0)
@@ -463,7 +637,10 @@ function draw() {
         text((r.isNewBest ? '新纪录！ ' : '') + '最高分 ' + r.bestScore, 0, 90, 30, r.isNewBest ? C.coin : C.text);
         text('生存时间 ' + r.survivalTime.toFixed(1) + ' 秒', 0, 20, 30, C.text);
         text('最高连击 ' + r.maxCombo, 0, -30, 30, C.combo);
-        text('含生存奖励 ' + r.survivalBonus, 0, -80, 24, C.text);
+        text('含生存奖励 ' + r.survivalBonus, 0, -72, 24, C.text);
+        const reward = CoinSystem.reward(r.score, r.survivalTime);
+        text('金币 +' + lastCoinsEarned + '（基础 ' + reward.base + ' + 分数 ' + reward.scorePart + ' + 生存 ' + reward.survivalPart + '）', 0, -110, 24, C.coin);
+        text('金币 ' + save.data.totalCoins, 0, -146, 26, C.coin);
     }
     drawButtons();
     ctx.restore();
@@ -474,10 +651,12 @@ function activate(id) {
         case 'start':
         case 'again':
             screens.confirmRestart = false;
+            rewardRecorded = false;
             sim.startRound();
             break;
         case 'sound':
             audio.enabled = !audio.enabled;
+            save.setSoundEnabled(audio.enabled);
             break;
         case 'pause':
             sim.pause();
@@ -489,6 +668,7 @@ function activate(id) {
         case 'restart':
             if (screens.confirmRestart) {
                 screens.confirmRestart = false;
+                rewardRecorded = false;
                 sim.startRound();
             }
             else {
@@ -498,6 +678,23 @@ function activate(id) {
         case 'home':
             screens.confirmRestart = false;
             sim.goHome();
+            break;
+        case 'skins':
+            skinNotice = '';
+            sim.openSkins();
+            break;
+        case 'skinBack':
+            sim.closeSkins();
+            break;
+        case 'skin0':
+        case 'skin1':
+        case 'skin2':
+        case 'skin3':
+        case 'skin4':
+        case 'skin5':
+        case 'skin6':
+        case 'skin7':
+            onSkinCard(Number(id.slice(4)));
             break;
     }
 }
@@ -566,7 +763,17 @@ sim.events.on('comboThreshold', (p) => {
     comboTextTime = GameConfig.feedback.comboTextTime;
 });
 sim.events.on('coreHit', () => audio.play('hurt'));
-sim.events.on('gameOver', () => audio.play('gameover'));
+sim.events.on('gameOver', () => {
+    audio.play('gameover');
+    if (!rewardRecorded && sim.lastResult) {
+        rewardRecorded = true;
+        const rec = save.recordRound(sim.lastResult.score, sim.lastResult.survivalTime);
+        lastCoinsEarned = rec.coinsEarned;
+        sim.bestScore = save.data.bestScore;
+        sim.lastResult.bestScore = save.data.bestScore;
+        sim.lastResult.isNewBest = rec.isNewBest;
+    }
+});
 sim.events.on('phaseChange', (p) => {
     if (p.name) {
         phaseText = p.name;
@@ -592,6 +799,7 @@ requestAnimationFrame(frame);
 window.__overkill = sim;
 window.__screens = screens;
 window.__audio = audio;
+window.__save = save;
 void ComboSystem;
 
 
@@ -617,8 +825,8 @@ const GameConfig = {
         radius: 34,
     },
     shockwave: {
-        /** Maximum shockwave radius at full charge, design units. */
-        maxRadius: 360,
+        /** Maximum shockwave radius at full charge, design units. Was 360 before the range increase. */
+        maxRadius: 440,
         /** Time for a full-radius shockwave to expand, seconds. Smaller waves keep the same expansion speed. */
         expandTime: 0.45,
         /** Seconds after a shot before the next charge can start. */
@@ -636,8 +844,8 @@ const GameConfig = {
     charge: {
         /** Seconds of holding to reach full charge. */
         fullTime: 0.9,
-        /** Radius of a quick press-and-release shot. */
-        minRadius: 140,
+        /** Radius of a quick press-and-release shot. Was 140 before the range increase. */
+        minRadius: 170,
         /** A press shorter than this is ignored (no shot, no cooldown). */
         minHoldTime: 0.04,
     },
@@ -747,8 +955,8 @@ const GameConfig = {
         chargeParticleRateMin: 30,
         chargeParticleRateMax: 95,
         /** Distance from the core where inward particles appear. */
-        chargeParticleSpawnMin: 150,
-        chargeParticleSpawnMax: 300,
+        chargeParticleSpawnMin: 185,
+        chargeParticleSpawnMax: 365,
         /** Outward sparks on release, at charge 0 and at full charge. */
         releaseSparksMin: 14,
         releaseSparksMax: 34,
@@ -757,6 +965,23 @@ const GameConfig = {
         /** Combo text and flash durations. */
         comboTextTime: 0.9,
         flashTime: 0.18,
+    },
+    /**
+     * Stage 3 coins. Reward = base + floor(score / scorePerCoin) + floor(survivalSeconds / secondsPerCoin).
+     * Rewards and balance are clamped so corrupt or huge values cannot overflow.
+     */
+    coins: {
+        baseReward: 5,
+        /** Score needed for one coin. */
+        scorePerCoin: 50,
+        /** Survival seconds needed for one coin. */
+        secondsPerCoin: 10,
+        maxRewardPerRound: 100000,
+        maxBalance: 99999999,
+    },
+    save: {
+        key: 'overkill.save',
+        schemaVersion: 1,
     },
     /** Frame delta is clamped so a hitch cannot teleport enemies through the core. */
     maxDeltaTime: 0.05,
@@ -952,6 +1177,16 @@ class GameSimulation {
         this.lastResult = null;
         this.setState('RUNNING');
         this.events.emit('roundStart', { round: this.round });
+    }
+    openSkins() {
+        if (this.state === 'HOME') {
+            this.setState('SKINS');
+        }
+    }
+    closeSkins() {
+        if (this.state === 'SKINS') {
+            this.setState('HOME');
+        }
     }
     goHome() {
         this.cancelCharge();
@@ -2004,6 +2239,13 @@ class ToneSynth {
 exports.ToneSynth = ToneSynth;
 };
 __factories["assets/scripts/ui/Screens.js"] = function (module, exports) {
+const SKIN_CARD_IDS = ['skin0', 'skin1', 'skin2', 'skin3', 'skin4', 'skin5', 'skin6', 'skin7'];
+/** Skin card layout: 2 columns x 4 rows. */
+function skinCardRect(index) {
+    const col = index % 2;
+    const row = Math.floor(index / 2);
+    return { x: col === 0 ? -160 : 160, y: 300 - row * 190, w: 290, h: 170 };
+}
 class Screens {
     constructor() {
         /** Pause screen is asking to confirm restart. */
@@ -2013,8 +2255,9 @@ class Screens {
         switch (state) {
             case 'HOME':
                 return [
-                    { id: 'start', label: '开始游戏', x: 0, y: -190, w: 300, h: 96 },
-                    { id: 'sound', label: soundEnabled ? '音效 开' : '音效 关', x: 0, y: -320, w: 200, h: 64 },
+                    { id: 'start', label: '开始游戏', x: 0, y: -170, w: 300, h: 96 },
+                    { id: 'skins', label: '皮肤', x: 0, y: -290, w: 300, h: 80 },
+                    { id: 'sound', label: soundEnabled ? '音效 开' : '音效 关', x: 0, y: -395, w: 200, h: 64 },
                 ];
             case 'RUNNING':
                 return [
@@ -2033,10 +2276,18 @@ class Screens {
                     { id: 'home', label: '返回首页', x: 0, y: -220, w: 320, h: 88 },
                     { id: 'sound', label: soundEnabled ? '音效 开' : '音效 关', x: 0, y: -340, w: 200, h: 64 },
                 ];
+            case 'SKINS': {
+                const cards = SKIN_CARD_IDS.map((id, i) => {
+                    const r = skinCardRect(i);
+                    return { id, label: '', x: r.x, y: r.y, w: r.w, h: r.h, skinIndex: i };
+                });
+                cards.push({ id: 'skinBack', label: '返回', x: 0, y: -520, w: 260, h: 80 });
+                return cards;
+            }
             case 'RESULT':
                 return [
-                    { id: 'again', label: '再来一局', x: 0, y: -230, w: 320, h: 92 },
-                    { id: 'home', label: '返回首页', x: 0, y: -350, w: 320, h: 84 },
+                    { id: 'again', label: '再来一局', x: 0, y: -250, w: 320, h: 92 },
+                    { id: 'home', label: '返回首页', x: 0, y: -360, w: 320, h: 84 },
                 ];
         }
         return [];
@@ -2051,7 +2302,309 @@ class Screens {
     }
 }
 
+exports.SKIN_CARD_IDS = SKIN_CARD_IDS;
+exports.skinCardRect = skinCardRect;
 exports.Screens = Screens;
+};
+__factories["assets/scripts/systems/SaveSystem.js"] = function (module, exports) {
+const { GameConfig } = __require("assets/scripts/core/GameConfig.js");
+const { CoinSystem } = __require("assets/scripts/systems/CoinSystem.js");
+const { DEFAULT_SKIN, SKINS, SkinSystem } = __require("assets/scripts/systems/SkinSystem.js");
+function defaultPlayerData() {
+    return {
+        schemaVersion: GameConfig.save.schemaVersion,
+        bestScore: 0,
+        totalGames: 0,
+        totalCoins: 0,
+        unlockedSkins: [DEFAULT_SKIN],
+        selectedSkin: DEFAULT_SKIN,
+        soundEnabled: true,
+    };
+}
+function nonNegativeInt(v, max) {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
+        return null;
+    }
+    return Math.min(max, Math.floor(v));
+}
+/**
+ * Validates and repairs parsed save data. Returns null when the data is unusable.
+ * Unknown skins are dropped, the default skin is always unlocked, and the
+ * selected skin must be unlocked.
+ */
+function sanitizePlayerData(raw) {
+    var _a, _b, _c;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return null;
+    }
+    const o = raw;
+    const version = o.schemaVersion;
+    if (typeof version !== 'number' || !Number.isFinite(version) || version < 1) {
+        return null;
+    }
+    // Saves from a newer version than this build are not trusted.
+    if (version > GameConfig.save.schemaVersion) {
+        return null;
+    }
+    const d = defaultPlayerData();
+    d.bestScore = (_a = nonNegativeInt(o.bestScore, Number.MAX_SAFE_INTEGER)) !== null && _a !== void 0 ? _a : 0;
+    d.totalGames = (_b = nonNegativeInt(o.totalGames, Number.MAX_SAFE_INTEGER)) !== null && _b !== void 0 ? _b : 0;
+    d.totalCoins = (_c = nonNegativeInt(o.totalCoins, GameConfig.coins.maxBalance)) !== null && _c !== void 0 ? _c : 0;
+    const unlocked = new Set([DEFAULT_SKIN]);
+    if (Array.isArray(o.unlockedSkins)) {
+        for (const id of o.unlockedSkins) {
+            if (SkinSystem.isSkinId(id)) {
+                unlocked.add(id);
+            }
+        }
+    }
+    d.unlockedSkins = SKINS.filter((s) => unlocked.has(s.id)).map((s) => s.id);
+    d.selectedSkin = SkinSystem.isSkinId(o.selectedSkin) && unlocked.has(o.selectedSkin) ? o.selectedSkin : DEFAULT_SKIN;
+    d.soundEnabled = typeof o.soundEnabled === 'boolean' ? o.soundEnabled : true;
+    return d;
+}
+/**
+ * Local save with version and recovery.
+ * Loading never throws: broken JSON, wrong types, or storage errors give default data.
+ * Saves happen only on important changes, never every frame.
+ */
+class SaveSystem {
+    constructor(storage, key = GameConfig.save.key) {
+        this.storage = storage;
+        this.key = key;
+        /** True when the last load found unusable data and restored defaults. */
+        this.recoveredFromCorrupt = false;
+        /** True when a save existed. */
+        this.hadSave = false;
+        this.data = defaultPlayerData();
+        this.load();
+    }
+    load() {
+        this.recoveredFromCorrupt = false;
+        this.hadSave = false;
+        let text = null;
+        try {
+            text = this.storage.getItem(this.key);
+        }
+        catch (_a) {
+            text = null;
+        }
+        if (text === null || text === undefined || text === '') {
+            this.data = defaultPlayerData();
+            return this.data;
+        }
+        this.hadSave = true;
+        let parsed;
+        try {
+            parsed = JSON.parse(text);
+        }
+        catch (_b) {
+            this.recoveredFromCorrupt = true;
+            this.data = defaultPlayerData();
+            return this.data;
+        }
+        const clean = sanitizePlayerData(parsed);
+        if (!clean) {
+            this.recoveredFromCorrupt = true;
+            this.data = defaultPlayerData();
+            return this.data;
+        }
+        this.data = clean;
+        return this.data;
+    }
+    save() {
+        try {
+            this.storage.setItem(this.key, JSON.stringify(this.data));
+            return true;
+        }
+        catch (_a) {
+            return false;
+        }
+    }
+    get coins() {
+        return this.data.totalCoins;
+    }
+    isUnlocked(id) {
+        return this.data.unlockedSkins.indexOf(id) >= 0;
+    }
+    get selectedSkin() {
+        return SkinSystem.isSkinId(this.data.selectedSkin) ? this.data.selectedSkin : DEFAULT_SKIN;
+    }
+    /** Records the end of a round: coins, best score, games played. Saves once. */
+    recordRound(score, survivalSeconds) {
+        const reward = CoinSystem.reward(score, survivalSeconds);
+        this.data.totalCoins = CoinSystem.add(this.data.totalCoins, reward.total);
+        const s = Number.isFinite(score) && score > 0 ? Math.floor(score) : 0;
+        const isNewBest = s > this.data.bestScore;
+        if (isNewBest) {
+            this.data.bestScore = s;
+        }
+        this.data.totalGames = Math.min(Number.MAX_SAFE_INTEGER, this.data.totalGames + 1);
+        this.save();
+        return { coinsEarned: reward.total, isNewBest };
+    }
+    /** Buys a locked skin if the balance is enough. Never makes the balance negative. */
+    buy(id) {
+        const skin = SkinSystem.get(id);
+        if (!skin) {
+            return 'unknown-skin';
+        }
+        if (this.isUnlocked(id)) {
+            return 'already-unlocked';
+        }
+        if (!CoinSystem.canAfford(this.data.totalCoins, skin.price)) {
+            return 'not-enough-coins';
+        }
+        this.data.totalCoins = Math.max(0, this.data.totalCoins - skin.price);
+        this.data.unlockedSkins.push(skin.id);
+        this.data.unlockedSkins = SKINS.filter((s) => this.data.unlockedSkins.indexOf(s.id) >= 0).map((s) => s.id);
+        this.data.selectedSkin = skin.id;
+        this.save();
+        return 'bought';
+    }
+    /** Selects an unlocked skin. Returns false for locked or unknown skins. */
+    select(id) {
+        if (!SkinSystem.isSkinId(id) || !this.isUnlocked(id)) {
+            return false;
+        }
+        if (this.data.selectedSkin !== id) {
+            this.data.selectedSkin = id;
+            this.save();
+        }
+        return true;
+    }
+    setSoundEnabled(enabled) {
+        if (this.data.soundEnabled !== enabled) {
+            this.data.soundEnabled = enabled;
+            this.save();
+        }
+    }
+}
+
+exports.defaultPlayerData = defaultPlayerData;
+exports.sanitizePlayerData = sanitizePlayerData;
+exports.SaveSystem = SaveSystem;
+};
+__factories["assets/scripts/systems/CoinSystem.js"] = function (module, exports) {
+const { GameConfig } = __require("assets/scripts/core/GameConfig.js");
+function safeNumber(v) {
+    return Number.isFinite(v) && v > 0 ? v : 0;
+}
+/**
+ * Stage 3 coin rewards.
+ * Reward = base + floor(score / scorePerCoin) + floor(survivalSeconds / secondsPerCoin).
+ * Coefficients are in GameConfig.coins. Invalid or negative inputs count as 0.
+ */
+const CoinSystem = {
+    reward(score, survivalSeconds) {
+        const c = GameConfig.coins;
+        const base = c.baseReward;
+        const scorePart = Math.floor(safeNumber(score) / c.scorePerCoin);
+        const survivalPart = Math.floor(safeNumber(survivalSeconds) / c.secondsPerCoin);
+        const total = Math.min(c.maxRewardPerRound, base + scorePart + survivalPart);
+        return { base, scorePart, survivalPart, total };
+    },
+    /** Adds coins to a balance without going negative or above the configured maximum. */
+    add(balance, amount) {
+        const b = Number.isFinite(balance) && balance > 0 ? Math.floor(balance) : 0;
+        const a = Number.isFinite(amount) && amount > 0 ? Math.floor(amount) : 0;
+        return Math.min(GameConfig.coins.maxBalance, b + a);
+    },
+    canAfford(balance, price) {
+        return Number.isFinite(balance) && Number.isFinite(price) && price >= 0 && balance >= price;
+    },
+};
+
+exports.CoinSystem = CoinSystem;
+};
+__factories["assets/scripts/systems/SkinSystem.js"] = function (module, exports) {
+const SKINS = [
+    { id: 'default', name: '默认蓝色', price: 0, color: '#54E6FF', accent: '#EAF2FF', style: 'plain' },
+    { id: 'lava', name: '熔岩红', price: 60, color: '#FF5A36', accent: '#FFC857', style: 'lava' },
+    { id: 'venom', name: '毒液绿', price: 80, color: '#7CFF4F', accent: '#D6FF6B', style: 'venom' },
+    { id: 'plasma', name: '紫色等离子', price: 120, color: '#B58AFF', accent: '#F0D6FF', style: 'plasma' },
+    { id: 'gold', name: '黄金', price: 160, color: '#FFC857', accent: '#FFF1B8', style: 'gold' },
+    { id: 'frost', name: '冰霜', price: 200, color: '#BDEEFF', accent: '#FFFFFF', style: 'frost' },
+    { id: 'blackhole', name: '黑洞', price: 260, color: '#8A6BFF', accent: '#2A1B4D', style: 'blackhole' },
+    { id: 'rainbow', name: '彩虹', price: 320, color: '#FF6BD6', accent: '#54E6FF', style: 'rainbow' },
+];
+const DEFAULT_SKIN = 'default';
+const SkinSystem = {
+    all() {
+        return SKINS;
+    },
+    get(id) {
+        return SKINS.find((s) => s.id === id) || null;
+    },
+    isSkinId(id) {
+        return typeof id === 'string' && SKINS.some((s) => s.id === id);
+    },
+    /** Rainbow hue color for animation; t in seconds. */
+    rainbowColor(t, offset = 0) {
+        const h = ((t * 0.25 + offset) % 1 + 1) % 1;
+        const f = (n) => {
+            const k = (n + h * 6) % 6;
+            const v = 1 - Math.max(0, Math.min(k, 4 - k, 1));
+            return Math.round(120 + 135 * v);
+        };
+        const hex = (v) => v.toString(16).padStart(2, '0');
+        return '#' + hex(f(5)) + hex(f(3)) + hex(f(1));
+    },
+};
+
+exports.SKINS = SKINS;
+exports.DEFAULT_SKIN = DEFAULT_SKIN;
+exports.SkinSystem = SkinSystem;
+};
+__factories["assets/scripts/platform/Storage.js"] = function (module, exports) {
+/** In-memory fallback when persistent storage is unavailable or throws. */
+class MemoryStorage {
+    constructor() {
+        this.data = new Map();
+    }
+    getItem(key) {
+        return this.data.has(key) ? this.data.get(key) : null;
+    }
+    setItem(key, value) {
+        this.data.set(key, value);
+    }
+}
+/** Wraps a storage so any thrown error (blocked storage, quota) falls back to memory. */
+class SafeStorage {
+    constructor(inner) {
+        this.inner = inner;
+        this.fallback = new MemoryStorage();
+        this.broken = false;
+    }
+    get persistent() {
+        return !!this.inner && !this.broken;
+    }
+    getItem(key) {
+        if (this.inner && !this.broken) {
+            try {
+                return this.inner.getItem(key);
+            }
+            catch (_a) {
+                this.broken = true;
+            }
+        }
+        return this.fallback.getItem(key);
+    }
+    setItem(key, value) {
+        this.fallback.setItem(key, value);
+        if (this.inner && !this.broken) {
+            try {
+                this.inner.setItem(key, value);
+            }
+            catch (_a) {
+                this.broken = true;
+            }
+        }
+    }
+}
+
+exports.MemoryStorage = MemoryStorage;
+exports.SafeStorage = SafeStorage;
 };
 __factories["assets/scripts/ui/ChargeVisuals.js"] = function (module, exports) {
 /**
@@ -2070,7 +2623,7 @@ const ChargeVisuals = {
     collapsingRings(chargeTime, ratio, coreRadius) {
         const rings = [];
         const count = 3;
-        const outer = 250 + 40 * ratio;
+        const outer = 305 + 48 * ratio;
         const inner = coreRadius + 6;
         const speed = 0.75 + 0.55 * ratio;
         for (let i = 0; i < count; i++) {
@@ -2092,7 +2645,7 @@ const ChargeVisuals = {
     beams(chargeTime, ratio, coreRadius) {
         const beams = [];
         const count = 8;
-        const outer = 215 + 35 * ratio;
+        const outer = 262 + 42 * ratio;
         for (let i = 0; i < count; i++) {
             const phase = (chargeTime * (0.9 + 0.6 * ratio) + i / count) % 1;
             const eased = phase * phase;

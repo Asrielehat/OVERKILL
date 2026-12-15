@@ -14,13 +14,18 @@ import {
     VerticalTextAlignment,
     game,
     input,
+    sys,
     view,
 } from 'cc';
 import { EnemyType, GameConfig } from '../core/GameConfig';
 import { GameSimulation } from '../gameplay/GameSimulation';
 import { ComboSystem } from '../gameplay/ComboSystem';
 import { ToneSynth } from '../systems/ToneSynth';
-import { ButtonId, Screens } from '../ui/Screens';
+import { ButtonId, Screens, skinCardRect } from '../ui/Screens';
+import { SaveSystem } from '../systems/SaveSystem';
+import { KeyValueStorage, SafeStorage } from '../platform/Storage';
+import { SKINS, SkinDef, SkinSystem } from '../systems/SkinSystem';
+import { CoinSystem } from '../systems/CoinSystem';
 import { ChargeVisuals } from '../ui/ChargeVisuals';
 
 const { ccclass } = _decorator;
@@ -69,6 +74,20 @@ export class Boot extends Component {
     private comboTextTime = 0;
     private phaseText = '';
     private phaseTextTime = 0;
+    private readonly save: SaveSystem = Boot.createSave();
+    private skinNotice = '';
+    private lastCoinsEarned = 0;
+    private rewardRecorded = false;
+
+    private static createSave(): SaveSystem {
+        let inner: KeyValueStorage | null = null;
+        try {
+            inner = sys.localStorage as unknown as KeyValueStorage;
+        } catch {
+            inner = null;
+        }
+        return new SaveSystem(new SafeStorage(inner));
+    }
 
     onLoad(): void {
         const ui = this.getComponent(UITransform);
@@ -79,6 +98,8 @@ export class Boot extends Component {
         this.world = this.makeLayer('World');
         this.overlay = this.makeLayer('Overlay');
         this.refreshBounds();
+        this.sim.bestScore = this.save.data.bestScore;
+        this.audio.enabled = this.save.data.soundEnabled;
         this.bindSounds();
         console.log('[OVERKILL] stage 2 ready ' + this.drawnWidth + 'x' + this.drawnHeight);
     }
@@ -115,7 +136,18 @@ export class Boot extends Component {
         e.on('explosion', () => this.audio.play('explosion'));
         e.on('comboThreshold', (p) => this.audio.play('combo', 1 + p.combo / 50));
         e.on('coreHit', () => this.audio.play('hurt'));
-        e.on('gameOver', () => this.audio.play('gameover'));
+        e.on('gameOver', () => {
+            this.audio.play('gameover');
+            const sim = this.sim;
+            if (!this.rewardRecorded && sim.lastResult) {
+                this.rewardRecorded = true;
+                const rec = this.save.recordRound(sim.lastResult.score, sim.lastResult.survivalTime);
+                this.lastCoinsEarned = rec.coinsEarned;
+                sim.bestScore = this.save.data.bestScore;
+                sim.lastResult.bestScore = this.save.data.bestScore;
+                sim.lastResult.isNewBest = rec.isNewBest;
+            }
+        });
         e.on('comboThreshold', (p) => {
             this.comboText = p.label;
             this.comboTextTime = GameConfig.feedback.comboTextTime;
@@ -199,10 +231,12 @@ export class Boot extends Component {
             case 'start':
             case 'again':
                 this.screens.confirmRestart = false;
+                this.rewardRecorded = false;
                 sim.startRound();
                 break;
             case 'sound':
                 this.audio.enabled = !this.audio.enabled;
+                this.save.setSoundEnabled(this.audio.enabled);
                 break;
             case 'pause':
                 sim.pause();
@@ -214,6 +248,7 @@ export class Boot extends Component {
             case 'restart':
                 if (this.screens.confirmRestart) {
                     this.screens.confirmRestart = false;
+                    this.rewardRecorded = false;
                     sim.startRound();
                 } else {
                     this.screens.confirmRestart = true;
@@ -222,6 +257,23 @@ export class Boot extends Component {
             case 'home':
                 this.screens.confirmRestart = false;
                 sim.goHome();
+                break;
+            case 'skins':
+                this.skinNotice = '';
+                sim.openSkins();
+                break;
+            case 'skinBack':
+                sim.closeSkins();
+                break;
+            case 'skin0':
+            case 'skin1':
+            case 'skin2':
+            case 'skin3':
+            case 'skin4':
+            case 'skin5':
+            case 'skin6':
+            case 'skin7':
+                this.onSkinCard(Number(id.slice(4)));
                 break;
         }
     }
@@ -253,10 +305,13 @@ export class Boot extends Component {
         const shakeY = sim.shake > 0 ? (Math.random() * 2 - 1) * sim.shake : 0;
         this.world.node.setPosition(shakeX, shakeY, 0);
 
-        if (sim.state !== 'HOME') {
+        if (sim.state !== 'HOME' && sim.state !== 'SKINS') {
             this.drawPlayfield(g);
-        } else {
+        } else if (sim.state === 'HOME') {
             this.drawCore(g);
+        }
+        if (sim.state === 'SKINS') {
+            this.drawSkinScreen(this.overlay);
         }
 
         if (sim.flash > 0) {
@@ -281,6 +336,9 @@ export class Boot extends Component {
         }
 
         for (const b of this.screens.buttons(sim.state, this.audio.enabled)) {
+            if (b.skinIndex !== undefined) {
+                continue;
+            }
             const o = this.overlay;
             o.fillColor = b.id === 'start' || b.id === 'again' || b.id === 'resume' ? hex(C.energy, 50) : new Color(20, 30, 52, 220);
             this.roundRect(o, b.x - b.w / 2, b.y - b.h / 2, b.w, b.h, 16);
@@ -511,13 +569,137 @@ export class Boot extends Component {
         g.stroke();
     }
 
+    private skinDef(): SkinDef {
+        return SkinSystem.get(this.save.selectedSkin) || SKINS[0];
+    }
+
+    private skinColor(): Color {
+        const skin = this.skinDef();
+        return hex(skin.style === 'rainbow' ? SkinSystem.rainbowColor(this.time) : skin.color);
+    }
+
+    /** Small decorations that make each skin recognizable. Drawn on the core body. */
+    private drawSkinDetail(g: Graphics, x: number, y: number, r: number, skin: SkinDef): void {
+        if (skin.style === 'lava') {
+            g.lineWidth = Math.max(1.5, r * 0.08);
+            g.strokeColor = hex(skin.accent, 217);
+            g.moveTo(x - r * 0.7, y - r * 0.2);
+            g.lineTo(x - r * 0.2, y + r * 0.15);
+            g.lineTo(x + r * 0.1, y - r * 0.25);
+            g.lineTo(x + r * 0.65, y + r * 0.3);
+            g.moveTo(x - r * 0.3, y + r * 0.6);
+            g.lineTo(x + r * 0.15, y + r * 0.25);
+            g.stroke();
+        } else if (skin.style === 'venom') {
+            g.fillColor = hex(skin.accent, 178);
+            const dots = [[-0.4, 0.3, 0.16], [0.35, 0.4, 0.12], [0.3, -0.4, 0.18], [-0.35, -0.35, 0.1]];
+            for (const d of dots) {
+                g.circle(x + d[0] * r, y + d[1] * r, d[2] * r);
+                g.fill();
+            }
+        } else if (skin.style === 'plasma') {
+            g.lineWidth = Math.max(1.5, r * 0.07);
+            g.strokeColor = hex(skin.accent, 204);
+            g.arc(x, y, r * 0.62, this.time * 2, this.time * 2 + Math.PI * 1.2, false);
+            g.stroke();
+            g.arc(x, y, r * 0.62, this.time * 2 + Math.PI, this.time * 2 + Math.PI * 1.8, false);
+            g.stroke();
+        } else if (skin.style === 'gold') {
+            g.lineWidth = Math.max(1.5, r * 0.08);
+            g.strokeColor = hex(skin.accent, 230);
+            g.circle(x, y, r * 0.7);
+            g.stroke();
+        } else if (skin.style === 'frost') {
+            g.lineWidth = Math.max(1.2, r * 0.06);
+            g.strokeColor = hex('#FFFFFF', 217);
+            for (let i = 0; i < 6; i++) {
+                const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+                g.moveTo(x, y);
+                g.lineTo(x + Math.cos(a) * r * 0.75, y + Math.sin(a) * r * 0.75);
+            }
+            g.stroke();
+        } else if (skin.style === 'blackhole') {
+            g.fillColor = hex('#05030C');
+            g.circle(x, y, r * 0.62);
+            g.fill();
+            g.lineWidth = Math.max(1.5, r * 0.08);
+            g.strokeColor = hex(skin.color, 230);
+            g.circle(x, y, r * 0.62);
+            g.stroke();
+        } else if (skin.style === 'rainbow') {
+            for (let i = 0; i < 3; i++) {
+                g.lineWidth = Math.max(1.5, r * 0.1);
+                g.strokeColor = hex(SkinSystem.rainbowColor(this.time, i / 3), 217);
+                g.circle(x, y, r * (0.35 + i * 0.2));
+                g.stroke();
+            }
+        }
+    }
+
+    private drawSkinPreview(g: Graphics, skin: SkinDef, x: number, y: number, r: number, locked: boolean): void {
+        const main = hex(skin.style === 'rainbow' ? SkinSystem.rainbowColor(this.time) : skin.color);
+        g.fillColor = this.withAlpha(main, locked ? 20 : 40);
+        g.circle(x, y, r * 1.35);
+        g.fill();
+        g.fillColor = skin.style === 'blackhole' ? hex('#0A0714') : this.withAlpha(main, locked ? 64 : 115);
+        g.circle(x, y, r);
+        g.fill();
+        g.lineWidth = 3;
+        g.strokeColor = locked ? this.withAlpha(main, 140) : main;
+        g.circle(x, y, r);
+        g.stroke();
+        if (skin.style !== 'plain') {
+            this.drawSkinDetail(g, x, y, r, skin);
+        }
+        if (skin.style !== 'blackhole') {
+            g.fillColor = locked ? hex('#FFFFFF', 150) : WHITE;
+            g.circle(x, y, r * 0.32);
+            g.fill();
+        }
+    }
+
+    private drawSkinScreen(g: Graphics): void {
+        SKINS.forEach((skin, i) => {
+            const r = skinCardRect(i);
+            const unlocked = this.save.isUnlocked(skin.id);
+            const selected = this.save.selectedSkin === skin.id;
+            g.fillColor = selected ? hex(C.energy, 40) : new Color(20, 30, 52, 220);
+            this.roundRect(g, r.x - r.w / 2, r.y - r.h / 2, r.w, r.h, 18);
+            g.fill();
+            g.lineWidth = selected ? 4 : 2;
+            g.strokeColor = selected ? ENERGY : hex(C.text, 70);
+            this.roundRect(g, r.x - r.w / 2, r.y - r.h / 2, r.w, r.h, 18);
+            g.stroke();
+            this.drawSkinPreview(g, skin, r.x - 78, r.y + 8, 40, !unlocked);
+        });
+    }
+
+    private onSkinCard(index: number): void {
+        const skin = SKINS[index];
+        if (!skin) {
+            return;
+        }
+        if (this.save.isUnlocked(skin.id)) {
+            this.save.select(skin.id);
+            this.skinNotice = '已选择 ' + skin.name;
+            return;
+        }
+        const result = this.save.buy(skin.id);
+        if (result === 'bought') {
+            this.skinNotice = '已解锁并选择 ' + skin.name;
+        } else if (result === 'not-enough-coins') {
+            this.skinNotice = '金币不足，需要 ' + skin.price + ' 金币';
+        }
+    }
+
     private drawCore(g: Graphics): void {
         const sim = this.sim;
         const core = sim.core;
         const pulseSpeed = sim.charging ? 3 + 10 * sim.chargeRatio : 3;
         const pulse = 1 + Math.sin(this.time * pulseSpeed) * (sim.charging ? 0.05 + 0.05 * sim.chargeRatio : 0.05);
         const hurt = core.hurtTime > 0;
-        const base = hurt ? DANGER : ENERGY;
+        const skinMain = this.skinColor();
+        const base = hurt ? DANGER : skinMain;
         const dead = sim.state === 'RESULT';
         const ringRadius = core.radius + 22;
         const running = sim.state === 'RUNNING' || sim.state === 'PAUSED';
@@ -597,9 +779,15 @@ export class Boot extends Component {
         g.circle(tremor.x, tremor.y, core.radius * scale);
         g.stroke();
         if (!sim.charging) {
-            g.fillColor = dead ? DANGER : WHITE;
-            g.circle(0, 0, core.radius * 0.35);
-            g.fill();
+            const skin = this.skinDef();
+            if (!dead && skin.style !== 'plain') {
+                this.drawSkinDetail(g, 0, 0, core.radius * scale, skin);
+            }
+            if (skin.style !== 'blackhole' || dead) {
+                g.fillColor = dead ? DANGER : WHITE;
+                g.circle(0, 0, core.radius * 0.35);
+                g.fill();
+            }
         }
     }
 
@@ -654,13 +842,13 @@ export class Boot extends Component {
         if (sim.state === 'HOME') {
             put('title', 'OVERKILL', 0, 250, 84, ENERGY);
             put('subtitle', '过载', 0, 165, 40, TEXT);
-            put('best', '最高分 ' + sim.bestScore, 0, 60, 30, TEXT);
-            put('hint', '按住蓄力 · 松手发射冲击波', 0, -60, 26, TEXT);
+            put('best', '最高分 ' + this.save.data.bestScore, 0, 118, 30, TEXT);
+            put('coins', '金币 ' + this.save.data.totalCoins, 0, 78, 30, hex(C.coin));
         } else {
             put('title', '', 0, 250, 84, ENERGY);
             put('subtitle', '', 0, 165, 40, TEXT);
             put('best', '', 0, 60, 30, TEXT);
-            put('hint', '', 0, -60, 26, TEXT);
+            put('coins', '', 0, 78, 30, TEXT);
         }
 
         if (sim.state === 'RUNNING' || sim.state === 'PAUSED') {
@@ -668,14 +856,6 @@ export class Boot extends Component {
             put('hp', 'HP ' + sim.core.hp + ' / ' + sim.core.maxHp, -280, top - 70, 30, sim.core.hp <= 1 ? DANGER : TEXT);
             const combo = sim.combo.count;
             put('combo', combo >= 2 ? combo + ' 连击' : '', 0, top - 130, 32, COMBO);
-            let hint = '';
-            if (sim.state === 'RUNNING' && sim.survivalTime < 5) {
-                hint = sim.cooldownLeft > 0 ? '冷却中…' : '按住蓄力 · 松手发射';
-            } else if (sim.state === 'RUNNING' && sim.cooldownLeft > 0 && !sim.charging) {
-                hint = '';
-            }
-            put('playHint', hint, 0, -120, 26, TEXT);
-            put('charge', sim.charging ? (sim.chargeRatio >= 1 ? '满蓄力' : '蓄力 ' + Math.round(sim.chargeRatio * 100) + '%') : '', 0, 120, 26, ENERGY);
             const label = ComboSystem.labelFor(combo);
             void label;
             put('comboText', this.comboTextTime > 0 ? this.comboText : '', 0, 230, 52, COMBO);
@@ -695,20 +875,56 @@ export class Boot extends Component {
             put('resultBest', (r.isNewBest ? '新纪录！ ' : '') + '最高分 ' + r.bestScore, 0, 90, 30, r.isNewBest ? hex(C.coin) : TEXT);
             put('resultTime', '生存时间 ' + r.survivalTime.toFixed(1) + ' 秒', 0, 20, 30, TEXT);
             put('resultCombo', '最高连击 ' + r.maxCombo, 0, -30, 30, COMBO);
-            put('resultBonus', '含生存奖励 ' + r.survivalBonus, 0, -80, 24, TEXT);
+            put('resultBonus', '含生存奖励 ' + r.survivalBonus, 0, -72, 24, TEXT);
+            const reward = CoinSystem.reward(r.score, r.survivalTime);
+            put('resultCoins', '金币 +' + this.lastCoinsEarned + '（基础 ' + reward.base + ' + 分数 ' + reward.scorePart + ' + 生存 ' + reward.survivalPart + '）', 0, -110, 24, hex(C.coin));
+            put('resultCoinTotal', '金币 ' + this.save.data.totalCoins, 0, -146, 26, hex(C.coin));
         } else {
             put('panelTitle', '', 0, 150, 48, TEXT);
         }
         if (sim.state !== 'RESULT') {
-            for (const k of ['resultScore', 'resultBest', 'resultTime', 'resultCombo', 'resultBonus']) {
+            for (const k of ['resultScore', 'resultBest', 'resultTime', 'resultCombo', 'resultBonus', 'resultCoins', 'resultCoinTotal']) {
                 put(k, '', 0, 0, 26, TEXT);
+            }
+        }
+
+
+        if (sim.state === 'SKINS') {
+            put('skinTitle', '皮肤', 0, 520, 56, TEXT);
+            put('skinCoins', '金币 ' + this.save.data.totalCoins, 0, 455, 32, hex(C.coin));
+            put('skinNotice', this.skinNotice, 0, -440, 24, hex(C.coin));
+            SKINS.forEach((skin, i) => {
+                const r = skinCardRect(i);
+                const unlocked = this.save.isUnlocked(skin.id);
+                const selected = this.save.selectedSkin === skin.id;
+                put('skinName' + i, skin.name, r.x + 48, r.y + 36, 26, unlocked ? TEXT : hex(C.text, 180));
+                if (selected) {
+                    put('skinState' + i, '使用中', r.x + 48, r.y - 8, 24, ENERGY);
+                    put('skinSub' + i, '', 0, 0, 20, TEXT);
+                } else if (unlocked) {
+                    put('skinState' + i, '点击选择', r.x + 48, r.y - 8, 22, TEXT);
+                    put('skinSub' + i, '', 0, 0, 20, TEXT);
+                } else {
+                    const afford = this.save.coins >= skin.price;
+                    put('skinState' + i, skin.price + ' 金币', r.x + 48, r.y - 4, 24, afford ? hex(C.coin) : DANGER);
+                    put('skinSub' + i, afford ? '点击解锁' : '金币不足', r.x + 48, r.y - 38, 20, afford ? TEXT : hex(C.danger, 215));
+                }
+            });
+        } else {
+            put('skinTitle', '', 0, 0, 56, TEXT);
+            put('skinCoins', '', 0, 0, 32, TEXT);
+            put('skinNotice', '', 0, 0, 24, TEXT);
+            for (let i = 0; i < 8; i++) {
+                put('skinName' + i, '', 0, 0, 26, TEXT);
+                put('skinState' + i, '', 0, 0, 24, TEXT);
+                put('skinSub' + i, '', 0, 0, 20, TEXT);
             }
         }
 
         for (const b of this.screens.buttons(sim.state, this.audio.enabled)) {
             put('btn_' + b.id, b.label, b.x, b.y, b.icon ? 30 : 34, TEXT);
         }
-        for (const id of ['start', 'sound', 'pause', 'resume', 'restart', 'home', 'again']) {
+        for (const id of ['start', 'sound', 'pause', 'resume', 'restart', 'home', 'again', 'skins', 'skinBack']) {
             if (!this.screens.buttons(sim.state, this.audio.enabled).some((b) => b.id === id)) {
                 put('btn_' + id, '', 0, 0, 30, TEXT);
             }
