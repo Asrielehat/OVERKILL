@@ -1,74 +1,77 @@
 # OVERKILL 架构
 
-阶段 0 只建立 Cocos Creator 3.8.8 工程和一幅可在编辑器中打开的竖屏基础场景。下面的模块划分来自任务书第 7 节。除 `Boot` 外，这些脚本都还没有写。
+当前是阶段 1：核心玩法。Cocos Creator 3.8.8 工程，唯一场景 assets/scenes/Main.scene。
 
-## 现在有什么
+## 分层
 
-`assets/scenes/Main.scene` 是唯一场景。节点：
+规则和画面分开。规则模块不 import cc，因此同一份代码既能在 Cocos 里运行，也能编译进浏览器预览，并在 Node 里做无头测试。
 
-- `Canvas`：设计尺寸 720×1280，锚点在中心，位置 (360, 640)。带 `UITransform`、`Canvas`（对齐屏幕）和四边 `Widget`（`_alignFlags` 45）。
-- `Camera`：正交相机，`orthoHeight` 640（设计高度的一半），清屏色 `#0B1020`。
-- `Boot`：挂 `assets/scripts/boot/Boot.ts`。`onLoad` 用 `Graphics` 和 `Label` 画出背景、圆环和标题。不读取输入，不创建敌人。
+    输入（点击） ──> GameSimulation ──> 状态（敌人、冲击波、核心、特效） ──> 画面
+                         │
+                         ├── PlayerCore          核心生命
+                         ├── EnemyManager        生成、移动、对象池、数量上限
+                         ├── Shockwave           扩散半径、每次冲击波的命中记录
+                         ├── ChainQueue          死亡 / 爆炸 / 分裂事件队列
+                         └── CollisionManager    圆形判定
 
-项目设置 `settings/v2/packages/project.json`：
+画面：
+- Cocos：assets/scripts/boot/Boot.ts。挂在 Main.scene 的 Boot 节点上。监听 TOUCH_END，每帧调用 sim.update(dt)，用 Graphics 重画，用 Label 显示核心生命和提示。
+- 浏览器：preview/preview-main.ts。Canvas 2D，pointerdown 调用 sim.tap()。tools/build-preview.mjs 把它和规则模块打包成 preview/overkill-preview.js（普通脚本，file:// 可直接打开）。
 
-```json
-{
-  "width": 720,
-  "height": 1280,
-  "fitWidth": true,
-  "fitHeight": false
-}
-```
-
-宽度适配时，比 9:16 更高的手机以 720 宽为准，多出来的高度留在画布里。Canvas 的 Widget 会跟着屏幕边缘拉伸。这是手机竖屏的常规做法，还没有在编辑器或真机上确认。
-
-`profiles/v2/packages/scene.json` 把场景编辑器的 gizmo 设为 2D。其余 `profiles/` 内容不入库。
-
-`settings/v2/packages/engine.json` 来自 Creator 3.8.8 安装包里的 Empty(2D) 模板，保留 2D、UI、Graphics、Tween、音频等模块，关掉 3D 和物理。阶段 1 若需要对象池粒子以外的模块，再改这个文件，并在编辑器里重新裁剪一次，避免手写模块表和编辑器写回的结果分叉。
-
-## 计划中的模块
-
-依赖方向：`ui` / `ads` → `systems` / `gameplay` → `core`，平台差异只留在 `platform`。阶段 0 不引入单例框架。
+## 文件
 
 | 路径 | 职责 | 状态 |
 | --- | --- | --- |
-| `scripts/core/GameManager.ts` | 生命周期和状态切换 | 未实现 |
-| `scripts/core/GameState.ts` | 首页、准备、运行、暂停、结算 | 未实现 |
-| `scripts/core/GameConfig.ts` | 数值与环境配置，含冲击波、难度、金币系数 | 未实现 |
-| `scripts/core/EventManager.ts` | 模块间事件 | 未实现 |
-| `scripts/gameplay/PlayerCore.ts` | 核心生命 | 未实现 |
-| `scripts/gameplay/Enemy.ts` | 单个敌人 | 未实现 |
-| `scripts/gameplay/EnemyManager.ts` | 生成、回收、数量上限 | 未实现 |
-| `scripts/gameplay/Shockwave.ts` | 冲击波扩散与命中 | 未实现 |
-| `scripts/gameplay/CollisionManager.ts` | 碰撞 | 未实现 |
-| `scripts/gameplay/Explosion.ts` | 爆炸与分裂队列 | 未实现 |
-| `scripts/gameplay/ComboSystem.ts` | 连击窗口 | 未实现 |
-| `scripts/systems/ScoreSystem.ts` | 分数 | 未实现 |
-| `scripts/systems/DifficultySystem.ts` | 按生存时间加压，带上限 | 未实现 |
-| `scripts/systems/CoinSystem.ts` | 金币 | 未实现 |
-| `scripts/systems/SkinSystem.ts` | 8 款外观，不影响数值 | 未实现 |
-| `scripts/systems/SaveSystem.ts` | 带版本号的本地存档 | 未实现 |
-| `scripts/systems/AudioManager.ts` | 音效开关 | 未实现 |
-| `scripts/ads/AdManager.ts` | 激励视频。完整观看才发奖 | 未实现 |
-| `scripts/platform/WeChatAdapter.ts` | 微信 API | 未实现 |
-| `scripts/platform/StorageAdapter.ts` | 存储差异 | 未实现 |
-| `scripts/platform/AnalyticsAdapter.ts` | 游戏内事件，不把点击当成广告展示 | 未实现 |
-| `scripts/ui/HomeUI.ts` 等 | 首页、战斗、暂停、结算、皮肤 | 未实现 |
-| `scripts/boot/Boot.ts` | 阶段 0 标题画面 | 已写，未在编辑器中运行 |
+| scripts/core/GameConfig.ts | 所有调试数值和颜色 | 阶段 1 |
+| scripts/core/GameState.ts | 回合状态 READY / RUNNING / GAME_OVER | 阶段 1 |
+| scripts/core/EventManager.ts | 类型化事件总线（命中、死亡、爆炸、分裂、核心受伤、结束） | 阶段 1 |
+| scripts/core/GameManager.ts | 生命周期和状态切换 | 未实现（阶段 2） |
+| scripts/gameplay/GameSimulation.ts | 阶段 1 规则总控：回合、点击、冲击波、连锁、接触、死亡 | 阶段 1 |
+| scripts/gameplay/PlayerCore.ts | 核心生命和受伤 | 阶段 1 |
+| scripts/gameplay/Enemy.ts | 敌人数据 | 阶段 1 |
+| scripts/gameplay/EnemyManager.ts | 生成、回收、数量上限、向核心移动 | 阶段 1 |
+| scripts/gameplay/Shockwave.ts | 冲击波扩散与单次命中记录 | 阶段 1 |
+| scripts/gameplay/CollisionManager.ts | 冲击波、爆炸、核心接触判定 | 阶段 1 |
+| scripts/gameplay/Explosion.ts | 连锁事件类型、FIFO 队列、特效数据 | 阶段 1 |
+| scripts/gameplay/ComboSystem.ts | 连击窗口 | 未实现（阶段 2） |
+| scripts/systems/* | 分数、难度、金币、皮肤、存档、音效 | 未实现（阶段 2–3） |
+| scripts/ads/AdManager.ts | 激励视频 | 未实现（阶段 4） |
+| scripts/platform/* | 微信 API、存储、统计 | 未实现（阶段 4） |
+| scripts/ui/* | 首页、战斗、暂停、结算、皮肤 | 未实现（阶段 2） |
+| scripts/boot/Boot.ts | Cocos 画面与输入 | 阶段 1 改写，未在编辑器中运行 |
 
-`assets/scenes/Game.scene` 留到有战斗场景时再加。现在只有 `Main.scene`，避免放一个打不开的空场景文件。
+## 阶段 1 规则
 
-## 场景和脚本怎么对上
+- 坐标以核心为原点。每帧 dt 上限 0.05 秒。
+- 冲击波：半径 = 360 × min(1, 时间 / 0.45)。敌人近侧边缘碰到当前半径时命中；距离核心超过 360 + 敌人半径的敌人不会被打到。每次冲击波对同一敌人最多造成一次伤害。画面上的圆环半径就是判定半径。
+- 点击冷却 1.2 秒。冷却中点击不放冲击波，只让充能弧闪红。
+- NORMAL、BOMBER、RUSHER 1 点生命；ARMORED 2 点。
+- 死亡不会立刻处理死亡效果，而是把 death 事件放进 FIFO 队列。处理 death 时，BOMBER 追加 explosion 事件，ARMORED 追加 split 事件。explosion 对半径 100 内的敌人造成 1 点伤害，可能再产生 death。整个过程是循环取队列，不递归。
+- 每帧最多处理 64 个连锁事件，剩下的下一帧继续；另有每帧 4096 的硬上限。
+- 分裂出的两个 NORMAL 沿垂直于“核心→母体”的方向左右排开。分裂时把它们标记为已被当前所有冲击波命中，这样杀死母体的那次冲击波不会立刻打掉分裂出的敌人。之后的冲击波和爆炸仍能伤害它们。
+- 敌人碰到核心（距离 ≤ 核心半径 + 敌人半径）时，核心扣 1，敌人直接移除，不触发死亡效果。核心生命到 0，状态变为 GAME_OVER，清空连锁队列。
+- 生成：固定每 1.1 秒一个，比例 NORMAL 50%、RUSHER 20%、ARMORED 15%、BOMBER 15%，存活上限 24。没有难度递增。
+- 敌人对象使用对象池复用。
 
-`Boot.ts.meta` 的 uuid 用 Cocos 的非最短压缩规则得到场景组件的 `__type__`。`tools/check-project.mjs` 会重算这个值并核对场景里的 `__id__` 引用。编辑器若重新导入脚本，应继续使用已提交的 `.meta`，不要另起一份 uuid，否则 `Main.scene` 上的 Boot 组件会丢。
+## 调试数值（GameConfig）
+
+| 参数 | 值 | 来源 |
+| --- | --- | --- |
+| 冲击波最大半径 | 360 | 任务书 2.4 |
+| 扩散时间 | 0.45 秒 | 任务书 2.4 |
+| 点击冷却 | 1.2 秒 | 任务书 2.4 |
+| 基础伤害 | 1 | 任务书 2.4 |
+| 爆炸连锁半径 | 100 | 任务书 2.4 |
+| 核心初始生命 | 3 | 任务书 2.4 |
+| 核心半径 | 34 | 阶段 1 临时 |
+| 敌人生命/速度/半径 | 见 GameConfig.enemies | 阶段 1 临时 |
+| 生成间隔 / 上限 | 1.1 秒 / 24 | 阶段 1 临时 |
+| 每帧连锁事件上限 | 64 | 阶段 1 临时 |
+
+## 场景
+
+Main.scene 与阶段 0 相同：Canvas 720×1280、正交相机（清屏色 #0B1020）、Boot 节点挂 Boot 组件。Boot 组件的 __type__ 来自 Boot.ts.meta 的 uuid 8a9a15c7-e8dd-4522-a642-e6338132a5b9，阶段 1 没有改场景，也没有改这个 uuid。新增脚本还没有 .meta，编辑器首次打开会生成。
 
 ## 数据与广告（尚未编码）
 
-存档结构按任务书：`schemaVersion`、`bestScore`、`totalGames`、`totalCoins`、`unlockedSkins`、`selectedSkin`、`soundEnabled`。读取失败时回到默认值。不每帧写存储。
-
-广告与玩法分开。`AdResult` 要区分看完、中途关闭、加载失败、播放失败、平台不支持。没有广告位配置时隐藏入口。测试桩不能发放真实奖励。广告位 ID 以后从本地配置注入，不写进仓库。
-
-## 明确不在首版里的东西
-
-联机、剧情、装备、抽卡、付费数值、自建服务器、云账号、好友、实时排行榜、插屏和 Banner。阶段 0 连首版玩法也还没开始。
+存档结构按任务书：schemaVersion、bestScore、totalGames、totalCoins、unlockedSkins、selectedSkin、soundEnabled。广告与玩法分开，完整观看才发奖。

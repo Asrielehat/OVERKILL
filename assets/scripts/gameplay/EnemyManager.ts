@@ -1,0 +1,156 @@
+import { EnemyType, GameConfig } from '../core/GameConfig';
+import { createEnemy, Enemy, resetEnemy } from './Enemy';
+
+export type RandomFn = () => number;
+
+const TYPES: EnemyType[] = ['NORMAL', 'RUSHER', 'ARMORED', 'BOMBER'];
+
+/**
+ * Spawns, stores and recycles enemies.
+ * Stage 1 uses a fixed spawn interval and a fixed type mix, with a cap on
+ * alive enemies. Difficulty scaling belongs to stage 2.
+ */
+export class EnemyManager {
+    readonly enemies: Enemy[] = [];
+    private readonly pool: Enemy[] = [];
+    private nextId = 1;
+    private spawnTimer = 0;
+    private random: RandomFn;
+
+    constructor(random: RandomFn = Math.random) {
+        this.random = random;
+    }
+
+    setRandom(random: RandomFn): void {
+        this.random = random;
+    }
+
+    get aliveCount(): number {
+        let count = 0;
+        for (const enemy of this.enemies) {
+            if (enemy.alive) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    reset(): void {
+        for (const enemy of this.enemies) {
+            this.pool.push(enemy);
+        }
+        this.enemies.length = 0;
+        this.spawnTimer = GameConfig.spawn.firstDelay;
+        this.nextId = 1;
+    }
+
+    spawn(type: EnemyType, x: number, y: number, fromSplit = false): Enemy {
+        const id = this.nextId++;
+        const pooled = this.pool.pop();
+        const enemy = pooled ? resetEnemy(pooled, id, type, x, y, fromSplit) : createEnemy(id, type, x, y, fromSplit);
+        this.enemies.push(enemy);
+        return enemy;
+    }
+
+    /** Spawns one enemy just outside a random visible edge. */
+    spawnAtEdge(halfWidth: number, halfHeight: number): Enemy {
+        const type = this.pickType();
+        const radius = GameConfig.enemies[type].radius;
+        const margin = GameConfig.spawn.margin + radius;
+        const side = Math.floor(this.random() * 4);
+        let x = 0;
+        let y = 0;
+        if (side === 0) {
+            x = (this.random() * 2 - 1) * halfWidth;
+            y = halfHeight + margin;
+        } else if (side === 1) {
+            x = (this.random() * 2 - 1) * halfWidth;
+            y = -halfHeight - margin;
+        } else if (side === 2) {
+            x = -halfWidth - margin;
+            y = (this.random() * 2 - 1) * halfHeight;
+        } else {
+            x = halfWidth + margin;
+            y = (this.random() * 2 - 1) * halfHeight;
+        }
+        return this.spawn(type, x, y);
+    }
+
+    /** Advances the spawn timer. Returns the enemies spawned this frame. */
+    updateSpawning(dt: number, halfWidth: number, halfHeight: number): Enemy[] {
+        const spawned: Enemy[] = [];
+        this.spawnTimer -= dt;
+        let guard = 0;
+        while (this.spawnTimer <= 0 && guard < 4) {
+            guard++;
+            this.spawnTimer += GameConfig.spawn.interval;
+            if (this.aliveCount < GameConfig.spawn.maxAlive) {
+                spawned.push(this.spawnAtEdge(halfWidth, halfHeight));
+            }
+        }
+        if (this.spawnTimer <= 0) {
+            this.spawnTimer = GameConfig.spawn.interval;
+        }
+        return spawned;
+    }
+
+    /** Moves every alive enemy straight toward the core. */
+    move(dt: number, coreX: number, coreY: number): void {
+        for (const enemy of this.enemies) {
+            if (!enemy.alive) {
+                continue;
+            }
+            const dx = coreX - enemy.x;
+            const dy = coreY - enemy.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist <= 0.0001) {
+                continue;
+            }
+            const step = Math.min(dist, enemy.speed * dt);
+            enemy.x += (dx / dist) * step;
+            enemy.y += (dy / dist) * step;
+            if (enemy.hitFlash > 0) {
+                enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
+            }
+        }
+    }
+
+    findById(id: number): Enemy | undefined {
+        for (const enemy of this.enemies) {
+            if (enemy.id === id) {
+                return enemy;
+            }
+        }
+        return undefined;
+    }
+
+    /** Removes dead enemies and returns them to the pool. */
+    collectDead(): void {
+        let write = 0;
+        for (let read = 0; read < this.enemies.length; read++) {
+            const enemy = this.enemies[read];
+            if (enemy.alive) {
+                this.enemies[write++] = enemy;
+            } else {
+                this.pool.push(enemy);
+            }
+        }
+        this.enemies.length = write;
+    }
+
+    private pickType(): EnemyType {
+        const weights = GameConfig.spawn.weights;
+        let total = 0;
+        for (const type of TYPES) {
+            total += weights[type];
+        }
+        let roll = this.random() * total;
+        for (const type of TYPES) {
+            roll -= weights[type];
+            if (roll < 0) {
+                return type;
+            }
+        }
+        return 'NORMAL';
+    }
+}

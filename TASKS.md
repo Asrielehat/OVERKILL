@@ -1,32 +1,27 @@
-# OVERKILL 任务
-
-状态日期：2026-12-15。只执行了阶段 0。玩法未开始。
+# OVERKILL 任务状态
 
 ## 阶段 0：环境检查与项目初始化
 
-- [x] 检查操作系统：Ubuntu 24.04.5 LTS，x86_64
-- [x] 检查 Node.js / npm：Node v22.24.0（`/exec-daemon/node`），npm 10.9.9
-- [x] 检查 Cocos Creator：本机未安装；官方 3.8.8 无 Linux 构建
-- [x] 确认 Windows 编辑器不能在本机执行：`CocosCreator.exe` 为 PE32+，exit 126
-- [x] 检查微信开发者工具：未安装；官方下载为 Windows / macOS
-- [x] 选定引擎版本：Cocos Creator 3.8.8
-- [x] 建立 TypeScript 工程与 Empty(2D) 模板文件
-- [x] 设计分辨率 720×1280，fitWidth，不 fitHeight
-- [x] 建立任务书第 7 节目录（core、gameplay、systems、ads、platform、ui，以及 prefabs、textures、effects、audio）
-- [x] 基础场景 `assets/scenes/Main.scene`（竖屏 Canvas + Boot 标题）
-- [x] README、ARCHITECTURE、TASKS、CHANGELOG
-- [x] 离线结构检查与 `tsc`（`cd tools && npm run verify`）
-- [ ] Cocos Creator 打开工程（需要 Windows 或 macOS 上的 3.8.8 编辑器）
-- [ ] 运行基础场景
-- [ ] 竖屏布局的实际画面确认
-- [ ] 编辑器内编译无错误
-- [ ] web-mobile 构建
-- [ ] 微信小游戏构建
-- [ ] 运行截图
+- [x] 建立 Cocos Creator 3.8.8 工程、竖屏基础场景、文档
+- [x] 离线结构检查与 tsc
+- [ ] 在 Cocos Creator 中打开工程、运行基础场景（电脑上尚未安装编辑器）
 
 ## 阶段 1：核心玩法
 
-未开始。中央核心、四种敌人、点击冲击波、命中与伤害、爆炸与分裂、连锁保护、生命与死亡。
+- [x] 中央核心
+- [x] 敌人生成和向核心移动（固定间隔、固定比例、上限 24）
+- [x] 四种敌人：NORMAL、ARMORED（2 点伤害，死亡分裂两个 NORMAL）、BOMBER（死亡爆炸）、RUSHER（更小、更快）
+- [x] 点击任意位置从核心释放冲击波（半径 360，0.45 秒，冷却 1.2 秒，伤害 1，同一冲击波不重复伤害）
+- [x] 命中与伤害
+- [x] 爆炸与分裂
+- [x] 连锁触发保护（FIFO 队列，每帧最多 64 个事件）
+- [x] 核心生命 3 与死亡
+- [x] 最小的开始 / 结束：点击开始，核心被摧毁后点击重新开始
+- [x] 数值集中在 core/GameConfig.ts
+- [x] 浏览器预览 preview/index.html（共用规则代码）
+- [x] 离线检查：cd tools && npm run verify 通过（含 44 个规则测试）
+- [ ] Cocos Creator 中运行 Main.scene（编辑器未安装）
+- [ ] 手机触屏试玩
 
 ## 阶段 2：体验与 UI
 
@@ -34,16 +29,16 @@
 
 ## 阶段 3：成长与存档
 
-未开始。金币、8 款皮肤、本地存档与损坏恢复。
+未开始。
 
 ## 阶段 4：微信与广告
 
-未开始。需要 AppID 和广告位 ID。激励视频必须完整看完才发奖。
+未开始。需要 AppID 和广告位 ID。
 
 ## 阶段 5：测试与发布准备
 
-未开始。真机、前后台、弱网、包体、隐私与类目材料都未做。
+未开始。
 
 ## 阻塞
 
-在 Linux 上不能运行 Cocos Creator 3.8.8，也不能运行官方微信开发者工具。下一阶段如果仍在同类 Linux 环境里开发，可以继续写 TypeScript 并用 `tools` 做类型检查，但场景是否能打开、预览和构建，要到 Windows 或 macOS 上的编辑器里才能验收。
+用户的 Windows 电脑上没有安装 Cocos Creator 和微信开发者工具。阶段 1 的 Cocos 画面只通过了类型检查，需要在编辑器里打开确认。

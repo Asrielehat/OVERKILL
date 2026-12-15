@@ -31,3 +31,9 @@ node_modules/
 # WebStorm
 #//////////////////////////
 .idea/
+
+#//////////////////////////
+# Offline tool output
+#//////////////////////////
+tools/.test-build/
+tools/.preview-build/
